@@ -72,6 +72,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional cap on number of subjects (intended for --smoke-test).",
     )
+    parser.add_argument(
+        "--non-causal-ablation",
+        action="store_true",
+        help="For --stage features: extract non-causal sosfiltfilt + whole-night z cache for Ablation A12.",
+    )
     return parser
 
 
@@ -163,6 +168,33 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.stage == "features":
+        import json
+        import logging
+
+        from src.features.extract_dreamt import run_extract_dreamt
+
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        )
+        inv_csv = paths.output_dir / "audit" / "dreamt_subject_inventory.csv"
+        summary = run_extract_dreamt(
+            dreamt_dir=paths.dreamt_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            cfg=cfg,
+            inventory_csv=inv_csv if inv_csv.is_file() else None,
+            max_workers=paths.max_workers,
+            smoke_test=args.smoke_test,
+            limit_subjects=args.subjects,
+            non_causal_ablation=args.non_causal_ablation,
+        )
+        print("=== features Summary ===")
+        print(json.dumps(summary, indent=2))
         return 0
 
     print(
