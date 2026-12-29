@@ -66,6 +66,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run fast smoke-test mode (<30 s) writing to smoke_test subfolders.",
     )
+    parser.add_argument(
+        "--subjects",
+        type=int,
+        default=None,
+        help="Optional cap on number of subjects (intended for --smoke-test).",
+    )
     return parser
 
 
@@ -105,6 +111,59 @@ def main(argv: list[str] | None = None) -> int:
     print(f"dreamt_dir:   {paths.dreamt_dir}")
     print(f"mesa_dir:     {paths.mesa_dir}")
     print("==================================")
+
+    if args.stage == "verify_data":
+        import json
+        import logging
+
+        from src.audit.dreamt_audit import run_audit
+        from src.audit.make_splits import run_make_splits
+
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        )
+        summary, inventory_df = run_audit(
+            dreamt_dir=paths.dreamt_dir,
+            output_dir=out_dir,
+            scratch_dir=scratch_dir,
+            cfg=cfg,
+            max_workers=paths.max_workers,
+            smoke_test=args.smoke_test,
+            limit_subjects=args.subjects,
+        )
+        split_meta = run_make_splits(
+            inventory_df,
+            output_dir=out_dir,
+            code_dir=paths.code_dir,
+            scratch_dir=scratch_dir,
+            cfg=cfg,
+            smoke_test=args.smoke_test,
+        )
+        print("=== verify_data Summary ===")
+        print(
+            json.dumps(
+                {
+                    "n_subjects": summary["n_subjects"],
+                    "total_valid_epochs": summary["total_valid_epochs"],
+                    "total_leading_p_epochs_dropped": summary["total_leading_p_epochs_dropped"],
+                    "total_mixed_epochs": summary["total_mixed_epochs"],
+                    "subjects_with_mixed_epochs": summary["subjects_with_mixed_epochs"],
+                    "native_stage_totals": summary["native_stage_totals"],
+                    "subjects_with_n3": summary["subjects_with_n3"],
+                    "subjects_with_any_missing_signal": summary["subjects_with_any_missing_signal"],
+                    "runtime_sec": summary["runtime_sec"],
+                    "output_paths": summary["output_paths"],
+                    "splits": {
+                        "skipped": split_meta.get("skipped_insufficient_subjects", False),
+                        "outer_stratify_used": split_meta.get("outer_stratify_used"),
+                        "manifest_sha256": split_meta.get("manifest_sha256"),
+                    },
+                },
+                indent=2,
+            )
+        )
+        return 0
 
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "

@@ -1,0 +1,75 @@
+{
+  "cohort_descriptive_metadata_only": {
+    "se_pct_terciles": {
+      "available": true,
+      "max": 99.412,
+      "median": 80.232,
+      "min": 15.16,
+      "n_valid": 100,
+      "note": "Cohort descriptive metadata only; recompute inside training folds during modeling.",
+      "t1_upper": 70.335,
+      "t2_upper": 85.13
+    },
+    "waso_min_terciles": {
+      "available": true,
+      "max": 269.0,
+      "median": 56.75,
+      "min": 2.0,
+      "n_valid": 100,
+      "note": "Cohort descriptive metadata only; recompute inside training folds during modeling.",
+      "t1_upper": 37.0,
+      "t2_upper": 80.0
+    }
+  },
+  "dataset": "dreamt_v2_2_0",
+  "fold_summary": [
+    {
+      "inner_stratify_used": "ahi_quartile_x_n3",
+      "n_test": 20,
+      "n_train": 80,
+      "outer_fold": 0,
+      "test_has_n3_count": 9,
+      "test_severe_osa_count": 5
+    },
+    {
+      "inner_stratify_used": "ahi_quartile_x_n3",
+      "n_test": 20,
+      "n_train": 80,
+      "outer_fold": 1,
+      "test_has_n3_count": 11,
+      "test_severe_osa_count": 5
+    },
+    {
+      "inner_stratify_used": "ahi_quartile_x_n3",
+      "n_test": 21,
+      "n_train": 79,
+      "outer_fold": 2,
+      "test_has_n3_count": 10,
+      "test_severe_osa_count": 5
+    },
+    {
+      "inner_stratify_used": "ahi_quartile_x_n3",
+      "n_test": 20,
+      "n_train": 80,
+      "outer_fold": 3,
+      "test_has_n3_count": 11,
+      "test_severe_osa_count": 5
+    },
+    {
+      "inner_stratify_used": "ahi_quartile_x_n3",
+      "n_test": 19,
+      "n_train": 81,
+      "outer_fold": 4,
+      "test_has_n3_count": 10,
+      "test_severe_osa_count": 5
+    }
+  ],
+  "inner_folds": 3,
+  "manifest_path": "/data/shenoy_workspace/Syncthing/Light_Outputs/SleepEnergyMO/splits/dreamt_cv_splits.json",
+  "manifest_sha256": "e3e7ab41664103dfe26c1268a264553f08228c0fb88691b1ac85e5196ff3e694",
+  "method": "StratifiedGroupKFold",
+  "n_subjects": 100,
+  "outer_folds": 5,
+  "outer_stratify_used": "ahi_quartile_x_n3",
+  "seed": 42
+}

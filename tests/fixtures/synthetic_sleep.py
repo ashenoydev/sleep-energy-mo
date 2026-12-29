@@ -27,6 +27,7 @@ def make_synthetic_dreamt_records(
     duration_sec: int = 180,
     fs_hz: int = DREAMT_FS_HZ,
     seed: int = 42,
+    leading_p_offset_samples: int = 0,
 ) -> dict[str, Any]:
     """Generate deterministic DREAMT-like 64 Hz records (ACC in 1/64 g, leading 'P' stage)."""
     rng = random.Random(f"{seed}:{subject_id}")
@@ -34,8 +35,24 @@ def make_synthetic_dreamt_records(
     stage_block = max(1, n_samples // len(DREAMT_STAGES))
 
     rows: list[dict[str, Any]] = []
-    for i in range(n_samples):
+    # Optional partial leading 'P' remainder simulating real DREAMT PSG epoch phase offset.
+    for i in range(leading_p_offset_samples):
         t = i / fs_hz
+        rows.append(
+            {
+                "TIMESTAMP": round(t, 6),
+                "BVP": round(math.sin(2.0 * math.pi * 1.05 * t), 5),
+                "ACC_X": 0,
+                "ACC_Y": 0,
+                "ACC_Z": 64,
+                "EDA": 1.2,
+                "TEMP": 33.2,
+                "Sleep_Stage": "P",
+            }
+        )
+
+    for i in range(n_samples):
+        t = (i + leading_p_offset_samples) / fs_hz
         stage_idx = min(i // stage_block, len(DREAMT_STAGES) - 1)
         stage = DREAMT_STAGES[stage_idx]
         hr_hz = 1.05 if stage in ("P", "W") else (0.92 if stage == "R" else 0.85)
@@ -86,6 +103,7 @@ def write_synthetic_dreamt_dataset(
     subject_ids: tuple[str, ...] = ("S001", "S002"),
     duration_sec: int = 180,
     seed: int = 42,
+    leading_p_offset_samples: int = 0,
 ) -> dict[str, Any]:
     """Write synthetic DREAMT CSVs and mock participant_info.csv under root_dir."""
     root = Path(root_dir)
@@ -95,7 +113,12 @@ def write_synthetic_dreamt_dataset(
     participants: list[dict[str, Any]] = []
     signal_files: list[Path] = []
     for sid in subject_ids:
-        payload = make_synthetic_dreamt_records(sid, duration_sec=duration_sec, seed=seed)
+        payload = make_synthetic_dreamt_records(
+            sid,
+            duration_sec=duration_sec,
+            seed=seed,
+            leading_p_offset_samples=leading_p_offset_samples,
+        )
         csv_path = data_64hz / f"{sid}_whole_df.csv"
         with open(csv_path, "w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=DREAMT_COLUMNS)

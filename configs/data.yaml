@@ -1,29 +1,93 @@
+# DREAMT v2.2.0 dataset, audit, equity-bin, and nested CV configuration.
 seed: 42
 gpu_memory_fraction: 0.85
 max_workers: 16
 
-dataset:
-  name: DREAMT_v2.2.0
-  fs_hz: 64
-  epoch_sec: 30
-  acc_unit: "1/64 g"
-  leading_stage_to_drop: "P"
-  label_map_4class:
-    W: Wake
-    N1: Light
-    N2: Light
-    N3: Deep
-    R: REM
-  label_map_3class:
-    W: Wake
-    N1: NREM
-    N2: NREM
-    N3: NREM
-    R: REM
-  splits:
-    method: subject_grouped_kfold
-    n_folds: 5
-    test_fraction: 0.20
+dataset: dreamt_v2_2_0
+fs_hz: 64
+epoch_sec: 30
+samples_per_epoch: 1920
+acc_unit_scale: "1/64 g"
+
+expected_subjects: 100
+expected_valid_epochs_approx: 80096
+cohort_description: "clinical_apnea_lab_patients"  # Never describe DREAMT as a healthy cohort.
+
+stage_handling:
+  strip_leading_stages:
+    - "P"
+    - "Missing"
+    - "NaN"
+  drop_invalid_stages:
+    - "Missing"
+    - "NaN"
+  preserve_nocturnal_wake: true
+  map_preparation_to_wake: false  # Do NOT map "P" to "W" (avoids pre-sleep wake inflation).
+  required_native_stages:
+    - "W"
+    - "N1"
+    - "N2"
+    - "N3"
+    - "R"
+
+signal_columns:
+  - "BVP"
+  - "ACC_X"
+  - "ACC_Y"
+  - "ACC_Z"
+  - "EDA"
+  - "TEMP"
+
+signal_health:
+  flatline_min_run_sec: 30
+  flatline_std_eps: 1.0e-6
+  # Conservative hardware-range saturation checks (units: BVP raw, ACC 1/64 g, EDA uS, TEMP deg C).
+  saturation_bounds:
+    BVP: [-2000.0, 2000.0]
+    ACC_X: [-128.0, 127.0]
+    ACC_Y: [-128.0, 127.0]
+    ACC_Z: [-128.0, 127.0]
+    EDA: [0.0, 100.0]
+    TEMP: [20.0, 45.0]
+
+flagged_subjects_to_audit:
+  - "S027"
+  - "S048"
+  - "S077"
+
+clinical_equity_bins:
+  ahi_edges: [0, 5, 15, 30, .inf]
+  ahi_labels: ["normal_lt5", "mild_5_15", "moderate_15_30", "severe_ge30"]
+  age_edges: [0, 45, 60, .inf]
+  age_labels: ["young_lt45", "mid_45_60", "older_ge60"]
+
+splits:
+  method: stratified_group_kfold
+  group_col: subject_id
+  outer_folds: 5
+  inner_folds: 3
+  stratify_primary: ahi_quartile
+  stratify_fallback: se_and_n3_presence
+
+label_maps:
+  primary_4class:
+    W: 0
+    N1: 1
+    N2: 1
+    N3: 2
+    R: 3
+  secondary_3class:
+    W: 0
+    N1: 1
+    N2: 1
+    N3: 1
+    R: 2
+  secondary_5class:
+    W: 0
+    N1: 1
+    N2: 2
+    N3: 3
+    R: 4
 
 mesa:
   epoch_sec: 30
