@@ -1,14 +1,74 @@
-# Nordic nRF52840 MCU Profile
-# WARNING: All numeric constants below are ASSUMPTION until checked against Nordic PS v1.x datasheet.
+# Nordic nRF52840 MCU Profile (1 MB Flash, 256 KB SRAM, 64 MHz Cortex-M4F)
+# WARNING: Verify all numeric constants against Nordic nRF52840 Product Specification before paper submission.
 # Actual measured board power: PENDING.
 name: nrf52840
 core: ARM Cortex-M4F
 clock_mhz: 64.0
 flash_kb: 1024
 sram_kb: 256
-vdd_v: 3.0                  # ASSUMPTION
-active_power_mw: 10.0       # ASSUMPTION (DCDC @ 64 MHz)
-sleep_power_mw: 0.006       # ASSUMPTION (System ON, RTC + full RAM retention)
-energy_per_mac_pj: 50.0     # ASSUMPTION
-wakeup_latency_ms: 0.005    # ASSUMPTION
+
+# Hard-constraint resource reservations & budgets
+rtos_ble_sram_kb:
+  value: 64.0
+  source: "ASSUMPTION: typical BLE SoftDevice + RTOS static SRAM overhead on nRF52840"
+  status: ASSUMPTION
+firmware_base_flash_kb:
+  value: 256.0
+  source: "ASSUMPTION: typical BLE stack + DSP runtime Flash footprint on nRF52840"
+  status: ASSUMPTION
+working_memory_sram_kb:
+  value: 16.0
+  source: "ASSUMPTION: scratch FFT/SOS/stack working buffer during 30 s epoch compute"
+  status: ASSUMPTION
+max_epoch_latency_ms:
+  value: 500.0
+  source: "ASSUMPTION: <=1.67% MCU duty cycle ceiling per 30 s epoch for low-power sleep staging"
+  status: ASSUMPTION
+
+# Electrical & instruction-energy constants (converted to mJ during epoch evaluation)
+vdd_v:
+  value: 3.0
+  source: "ASSUMPTION: Nordic nRF52840 nominal DCDC supply rail (3.0 V)"
+  status: ASSUMPTION
+active_current_ma:
+  value: 3.3
+  source: "ASSUMPTION: Nordic nRF52840 typical Cortex-M4F 64 MHz DCDC active current (~51 uA/MHz)"
+  status: ASSUMPTION
+active_power_mw:
+  value: 9.9
+  source: "ASSUMPTION: derived vdd_v (3.0 V) * active_current_ma (3.3 mA)"
+  status: ASSUMPTION
+sleep_current_ua:
+  value: 2.0
+  source: "ASSUMPTION: Nordic nRF52840 System ON full RAM retention + RTC sleep current"
+  status: ASSUMPTION
+sleep_power_mw:
+  value: 0.006
+  source: "ASSUMPTION: derived vdd_v (3.0 V) * sleep_current_ua (2.0 uA)"
+  status: ASSUMPTION
+cycles_per_op:
+  value: 1.5
+  source: "ASSUMPTION: Cortex-M4F average cycles per scalar/DSP arithmetic op (with FPU)"
+  status: ASSUMPTION
+cycles_per_tree_cmp:
+  value: 6.0
+  source: "ASSUMPTION: quantized GBDT branch/compare + memory fetch cycles per tree split"
+  status: ASSUMPTION
+eps_op_pj:
+  value: 232.0
+  source: "ASSUMPTION: derived active_power_mw * cycles_per_op / (clock_mhz * 1e6) in pJ/op"
+  status: ASSUMPTION
+eps_cmp_pj:
+  value: 928.0
+  source: "ASSUMPTION: derived active_power_mw * cycles_per_tree_cmp / (clock_mhz * 1e6) in pJ/split"
+  status: ASSUMPTION
+energy_per_mac_pj:
+  value: 155.0
+  source: "ASSUMPTION: ~1 cycle MAC at 9.9 mW / 64 MHz"
+  status: ASSUMPTION
+wakeup_latency_ms:
+  value: 0.005
+  source: "ASSUMPTION: System ON wake-up time"
+  status: ASSUMPTION
+
 board_measurement_status: PENDING

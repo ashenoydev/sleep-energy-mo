@@ -1,14 +1,74 @@
-# Ambiq Apollo4 MCU Profile
-# WARNING: All numeric constants below are ASSUMPTION until checked against Ambiq Apollo4 datasheet.
+# Ambiq Apollo4-class MCU Profile (ultra-low-power SPOT subthreshold Cortex-M4F)
+# WARNING: Verify all numeric constants against Ambiq Apollo4 datasheet before paper submission.
 # Actual measured board power: PENDING.
 name: apollo4
 core: ARM Cortex-M4F (SPOT)
 clock_mhz: 96.0
 flash_kb: 2048
 sram_kb: 2752
-vdd_v: 1.8                  # ASSUMPTION
-active_power_mw: 2.0        # ASSUMPTION (subthreshold operation)
-sleep_power_mw: 0.002       # ASSUMPTION (deep sleep w/ RTC)
-energy_per_mac_pj: 12.0     # ASSUMPTION
-wakeup_latency_ms: 0.01     # ASSUMPTION
+
+# Hard-constraint resource reservations & budgets
+rtos_ble_sram_kb:
+  value: 96.0
+  source: "ASSUMPTION: RTOS + sensor hub static SRAM overhead on Apollo4-class MCU"
+  status: ASSUMPTION
+firmware_base_flash_kb:
+  value: 320.0
+  source: "ASSUMPTION: runtime + DSP + driver Flash footprint on Apollo4-class MCU"
+  status: ASSUMPTION
+working_memory_sram_kb:
+  value: 24.0
+  source: "ASSUMPTION: scratch FFT/SOS/stack working buffer during 30 s epoch compute"
+  status: ASSUMPTION
+max_epoch_latency_ms:
+  value: 500.0
+  source: "ASSUMPTION: <=1.67% MCU duty cycle ceiling per 30 s epoch"
+  status: ASSUMPTION
+
+# Electrical & instruction-energy constants
+vdd_v:
+  value: 1.8
+  source: "ASSUMPTION: Apollo4-class nominal 1.8 V regulated rail"
+  status: ASSUMPTION
+active_current_ma:
+  value: 0.9
+  source: "ASSUMPTION: Apollo4-class typical active current (~9-10 uA/MHz at 96 MHz, SPOT)"
+  status: ASSUMPTION
+active_power_mw:
+  value: 1.62
+  source: "ASSUMPTION: derived vdd_v (1.8 V) * active_current_ma (0.9 mA)"
+  status: ASSUMPTION
+sleep_current_ua:
+  value: 1.0
+  source: "ASSUMPTION: Apollo4-class deep sleep w/ RTC + SRAM retention"
+  status: ASSUMPTION
+sleep_power_mw:
+  value: 0.0018
+  source: "ASSUMPTION: derived vdd_v (1.8 V) * sleep_current_ua (1.0 uA)"
+  status: ASSUMPTION
+cycles_per_op:
+  value: 1.5
+  source: "ASSUMPTION: Cortex-M4F average cycles per scalar/DSP arithmetic op"
+  status: ASSUMPTION
+cycles_per_tree_cmp:
+  value: 6.0
+  source: "ASSUMPTION: quantized GBDT branch/compare + memory fetch cycles per tree split"
+  status: ASSUMPTION
+eps_op_pj:
+  value: 25.3
+  source: "ASSUMPTION: derived active_power_mw * cycles_per_op / (clock_mhz * 1e6) in pJ/op"
+  status: ASSUMPTION
+eps_cmp_pj:
+  value: 101.25
+  source: "ASSUMPTION: derived active_power_mw * cycles_per_tree_cmp / (clock_mhz * 1e6) in pJ/split"
+  status: ASSUMPTION
+energy_per_mac_pj:
+  value: 16.9
+  source: "ASSUMPTION: ~1 cycle MAC at 1.62 mW / 96 MHz"
+  status: ASSUMPTION
+wakeup_latency_ms:
+  value: 0.01
+  source: "ASSUMPTION: deep-sleep wake-up latency"
+  status: ASSUMPTION
+
 board_measurement_status: PENDING

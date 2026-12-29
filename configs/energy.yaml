@@ -1,29 +1,176 @@
-seed: 42
-mcu_profile: configs/mcu_profiles/nrf52840.yaml
-supply_voltage_v: 3.0  # ASSUMPTION: nominal coin-cell / regulated rail
+# SleepEnergyMO Phase 3A — Hierarchical Shared-Cost Energy DAG Configuration
+# IMPORTANT: All datasheet constants not yet verified against downloaded PDF page numbers
+# are explicitly marked `ASSUMPTION`. Actual measured board power is `PENDING`.
+# Battery life projections carry the mandatory stamp:
+#   "ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER"
 
+seed: 42
+epoch_sec: 30.0
+night_hours: 8.0
+mcu_profile: configs/mcu_profiles/nrf52840.yaml
+comparison_mcu_profile: configs/mcu_profiles/apollo4.yaml
+estimate_stamp: "ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER"
+
+battery:
+  capacity_mah: 150.0
+  nominal_voltage_v: 3.7
+  energy_mwh: 555.0
+  energy_j: 1998.0
+  source: "ASSUMPTION: representative 150 mAh / 3.7 V wearable LiPo cell (555 mWh = 1,998 J)"
+  status: ASSUMPTION
+
+idle:
+  # Background rail/RTC leakage added when sensors are off (MCU sleep_power_mw loaded from profile)
+  extra_rail_leakage_mw: 0.002
+  source: "ASSUMPTION: passive LDO quiescent + PCB leakage floor at 3.0 V"
+  status: ASSUMPTION
+
+# Hierarchical sensor front-ends z_s(x) in {ACC, PPG, EDA, TEMP}
+# Energy per active 30 s epoch = voltage_v * current_ma * t_on_s (in mJ) [+ led_drive_power_mw * t_on_s for PPG]
 sensors:
-  # All values below are ASSUMPTION placeholders until verified against exact datasheets / bench measurement (PENDING).
-  ppg_bvp:
-    active_power_mw: 1.50   # ASSUMPTION
-    sleep_power_mw: 0.005   # ASSUMPTION
-    wakeup_energy_uj: 50.0  # ASSUMPTION
+  ACC:
+    part: ADXL362-class
+    sampling_rate_hz: 64.0
+    voltage_v: 2.0
+    current_ma: 0.0018
+    t_on_s: 30.0
+    sleep_power_mw: 0.00002
+    wakeup_energy_uj: 1.0
+    source: "ASSUMPTION: ADXL362-class ultra-low-power 3-axis accelerometer (~1.8 uA @ 2.0 V, 100 Hz typ.; scaled conservatively for 64 Hz continuous epoch)"
     status: ASSUMPTION
-  acc_xyz:
-    active_power_mw: 0.06   # ASSUMPTION
-    sleep_power_mw: 0.002   # ASSUMPTION
-    wakeup_energy_uj: 5.0   # ASSUMPTION
+
+  TEMP:
+    part: TMP117-class
+    sampling_rate_hz: 1.0
+    voltage_v: 1.8
+    current_ma: 0.0035
+    t_on_s: 30.0
+    sleep_power_mw: 0.00027
+    wakeup_energy_uj: 0.5
+    source: "ASSUMPTION: TMP117-class digital temperature sensor (~3.5 uA @ 1.8 V, 1 Hz one-shot average; DREAMT TEMP upsampled to 64 Hz grid)"
     status: ASSUMPTION
-  eda:
-    active_power_mw: 0.12   # ASSUMPTION
-    sleep_power_mw: 0.002   # ASSUMPTION
-    wakeup_energy_uj: 10.0  # ASSUMPTION
+
+  EDA:
+    part: AD5940-class
+    sampling_rate_hz: 4.0
+    voltage_v: 2.8
+    current_ma: 0.045
+    t_on_s: 30.0
+    sleep_power_mw: 0.0015
+    wakeup_energy_uj: 5.0
+    source: "ASSUMPTION: AD5940-class low-power EDA excitation/AFE (~45 uA @ 2.8 V duty-cycled for 4 Hz electrodermal sampling)"
     status: ASSUMPTION
-  temp:
-    active_power_mw: 0.03   # ASSUMPTION
-    sleep_power_mw: 0.001   # ASSUMPTION
-    wakeup_energy_uj: 2.0   # ASSUMPTION
+
+  PPG:
+    part: MAX86141/MAX30101-class
+    sampling_rate_hz: 64.0
+    voltage_v: 1.8
+    current_ma: 0.60
+    t_on_s: 30.0
+    led_drive_power_mw: 1.5
+    sleep_power_mw: 0.0013
+    wakeup_energy_uj: 25.0
+    source: "ASSUMPTION: MAX86141/MAX30101-class optical PPG AFE (~0.60 mA @ 1.8 V = 1.08 mW AFE at 64 Hz) + explicit LED drive power (default 1.5 mW, swept over [0.1, 0.5, 1.5, 3.0, 5.0] mW)"
     status: ASSUMPTION
+
+led_power_sweep_mw:
+  - 0.1
+  - 0.5
+  - 1.5
+  - 3.0
+  - 5.0
+
+# Shared DSP nodes z_p(x) matching exact DSP_NODES tuple in src/features/registry.py (13 nodes)
+# ops_per_epoch represents total arithmetic/logic ops executed ONCE per epoch when z_p(x)=1.
+shared_dsp_nodes:
+  acc_basic:
+    ops_per_epoch: 28000
+    sram_bytes: 2048
+    source: "ASSUMPTION: 30 s 3-axis ACC magnitude/ENMO/posture base pass (1,920 samples @ 64 Hz)"
+    status: ASSUMPTION
+  acc_spectral:
+    ops_per_epoch: 96000
+    sram_bytes: 8192
+    source: "ASSUMPTION: 2048-pt real FFT + PSD bin pass on ACC magnitude"
+    status: ASSUMPTION
+  acc_context:
+    ops_per_epoch: 4500
+    sram_bytes: 2048
+    source: "ASSUMPTION: causal rolling ring-buffer update for 2/5/10/30 min ACC windows"
+    status: ASSUMPTION
+  ppg_filter_sos:
+    ops_per_epoch: 58000
+    sram_bytes: 1024
+    source: "ASSUMPTION: 4-section causal bandpass SOS IIR filter on 1,920 BVP samples"
+    status: ASSUMPTION
+  ppg_sqi_peaks:
+    ops_per_epoch: 82000
+    sram_bytes: 4096
+    source: "ASSUMPTION: PPG SNR/SQI gating + systolic peak detector & IBI extraction"
+    status: ASSUMPTION
+  ppg_hrv_buf5m:
+    ops_per_epoch: 260000
+    sram_bytes: 8192
+    source: "ASSUMPTION: 5-min sliding IBI buffer spectral HRV (Welch/Lomb) + Sample Entropy prep (top Phase 2 CPU node: 7.176 ms/ep on PC)"
+    status: ASSUMPTION
+  ppg_context:
+    ops_per_epoch: 3800
+    sram_bytes: 1536
+    source: "ASSUMPTION: causal rolling ring-buffer update for 5/15/30 min HR context"
+    status: ASSUMPTION
+  eda_filter_sos:
+    ops_per_epoch: 34000
+    sram_bytes: 1024
+    source: "ASSUMPTION: causal low-pass/tonic-phasic SOS decomposition on 1,920 EDA samples"
+    status: ASSUMPTION
+  eda_context:
+    ops_per_epoch: 2200
+    sram_bytes: 1024
+    source: "ASSUMPTION: causal rolling ring-buffer update for 5/15 min EDA context"
+    status: ASSUMPTION
+  temp_basic:
+    ops_per_epoch: 8500
+    sram_bytes: 512
+    source: "ASSUMPTION: 30 s temperature mean/std/slope pass"
+    status: ASSUMPTION
+  temp_context:
+    ops_per_epoch: 2800
+    sram_bytes: 1024
+    source: "ASSUMPTION: causal rolling ring-buffer update for 5/15/30 min TEMP slopes"
+    status: ASSUMPTION
+  cross_acc_bvp:
+    ops_per_epoch: 19000
+    sram_bytes: 1024
+    source: "ASSUMPTION: 30 s cross-correlation pass between ACC magnitude and filtered BVP"
+    status: ASSUMPTION
+  causal_scaling:
+    ops_per_epoch: 12000
+    sram_bytes: 2048
+    source: "ASSUMPTION: causal expanding Welford mean/var tracker per active modality"
+    status: ASSUMPTION
+
+# Default classifier inference profile (single-stage GBDT surrogate for energy anatomy)
+classifier:
+  n_trees: 100
+  mean_depth: 6.0
+  n_classes: 4
+  bytes_per_node: 8
+  source: "ASSUMPTION: quantized int16/uint8 GBDT tree node layout (~100 trees, depth 6, 4-class)"
+  status: ASSUMPTION
+
+# Marginal feature op scaling factor relative to FeatureSpec.mcu_cycles_est / cycles_per_op
+feature_marginal:
+  ops_scale: 0.35
+  source: "ASSUMPTION: fraction of FeatureSpec.mcu_cycles_est attributable to marginal per-feature extraction after shared DSP nodes are paid"
+  status: ASSUMPTION
+
+# Monte Carlo sensitivity sweep settings
+sensitivity:
+  n_draws: 500
+  perturb_frac: 0.50
+  n_comparison_masks: 192
+  heartbeat_every_n: 25
+  heartbeat_every_sec: 10.0
 
 measurement:
   board_power_status: PENDING

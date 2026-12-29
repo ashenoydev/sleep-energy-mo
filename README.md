@@ -6,7 +6,8 @@
 - **Phase 0 (Workspace & Scaffold)**: Complete (tagged `phase0`, commit `6a63f82`).
 - **Phase 1 (`verify_data` — Phase-Aligned DREAMT v2.2.0 Audit, Label Maps & Nested CV Splits)**: Complete (tagged `phase1`, commit `f250474`).
 - **Phase 2 (`features` — Strictly Causal Multi-Scale Extraction, Metrics, Tuned HMM & Leak-Free Baselines)**: Complete (tagged `phase2`, commit `64dd660`).
-- Energy modeling, Pareto optimization, adaptive cascades, hardware power measurements, and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (pending commit).
+- Evolutionary Pareto optimization (Phase 3B), adaptive cascades (Phase 4), hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -32,10 +33,10 @@ SleepEnergyMO/
 │   ├── full_pipeline.yaml       # Combined pipeline config
 │   └── mcu_profiles/            # nRF52840 & Apollo4 profiles (ASSUMPTION/PENDING)
 ├── src/
-│   ├── utils/                   # paths.py, io_atomic.py, seeding.py, logging_utils.py
+│   ├── utils/                   # paths.py, io_atomic.py, seeding.py, logging_utils.py, progress.py
 │   ├── audit/                   # label_maps.py, dreamt_audit.py, make_splits.py (Phase 1)
 │   ├── features/                # registry.py, extract_dreamt.py (Phase 2)
-│   ├── energy/                  # (Planned) Analytical energy modeling
+│   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (Phase 3A)
 │   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
 │   ├── search/                  # (Planned) Multi-objective feature selection
 │   ├── cascade/                 # (Planned) Adaptive sensing cascade
@@ -48,7 +49,8 @@ SleepEnergyMO/
 │   ├── test_env_and_atomic_io.py    # Phase 0 verification tests
 │   ├── test_alignment.py            # Phase 1 alignment, P-strip, label-map & signal-health tests
 │   ├── test_leakage.py              # Phase 1 nested CV zero-leakage & determinism tests
-│   └── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
+│   ├── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
+│   └── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
 ├── docs/                        # PHASE_STATE.md, lab_notes.md, and scaffold documentation
 ├── dgx_bundle/                  # Offload bundle staging
 └── artifact/                    # Manuscript/thesis artifact outputs
@@ -214,6 +216,51 @@ python3 run_baselines.py --config configs/data.yaml \
   --features-parquet /data/shenoy_workspace/Syncthing/Heavy_Data/SleepEnergyMO/features/dreamt_causal_features.parquet \
   --schemes primary_4class secondary_3class secondary_5class \
   --sanity-checks
+```
+
+## Phase 3A: Hierarchical Shared-Cost Energy DAG, MCU Constraints, Sensitivity & Theory (`energy`)
+> **Status Stamp**: `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER` | **Board Power**: `PENDING` | **Unverified Datasheet Constants**: **`ASSUMPTION`**
+
+Phase 3A replaces naive per-feature additive costing with an exact hierarchical shared-cost Energy DAG covering all **`77` causal features** and **`13` shared DSP nodes** in [`src/features/registry.py`](src/features/registry.py), paired with MCU hard-constraint checking, Monte Carlo & LED-power sensitivity analysis, formal theoretical propositions, and a shared live `tmux` progress helper reused across Phases 3A–8.
+
+### Key Modules, Configs & Docs
+- [`src/utils/progress.py`](src/utils/progress.py): Provides `enable_live_console()` (line-buffered stdout/stderr for `tmux`) and `ProgressHeartbeat(total, desc, every_sec=15.0)` (wraps `tqdm` + emits flushed timestamped heartbeat lines `[HH:MM:SS] <desc> i/N (pct%) | elapsed | ETA | <extra_kv>`).
+- [`configs/energy.yaml`](configs/energy.yaml), [`configs/mcu_profiles/nrf52840.yaml`](configs/mcu_profiles/nrf52840.yaml) (`1 MB` Flash, `256 KB` SRAM, `64 MHz` Cortex-M4F), and [`configs/mcu_profiles/apollo4.yaml`](configs/mcu_profiles/apollo4.yaml) (`2 MB` Flash, `2.75 MB` SRAM, `96 MHz` SPOT Cortex-M4F): Every constant carries a `source` field and is tagged `ASSUMPTION` until linked to verified datasheet pages or bench measurement (`PENDING`).
+  - Sensor front-ends (`z_s(x) ∈ {ACC, PPG, EDA, TEMP}`): `ADXL362-class` (`ACC`), `TMP117-class` (`TEMP`), `AD5940-class` (`EDA`), and `MAX86141/MAX30101-class` (`PPG` AFE + explicit LED drive power swept over `[0.1, 0.5, 1.5, 3.0, 5.0] mW`).
+  - `CROSS` (`cross_acc_bvp_corr`) activates both `ACC` and `PPG`; `TIME` features activate no sensor front-end.
+- [`src/energy/dag.py`](src/energy/dag.py) & [`docs/energy_model.md`](docs/energy_model.md): Implements the per-30 s-epoch equation with zero double-counting and exact empty-mask identity `E(0) = E_idle`:
+  - `E(x) = sum_s z_s(x)*V_s*I_s*T_on_s [+ z_PPG(x)*P_LED*T_on_PPG] + sum_p z_p(x)*N_p*eps_op + sum_j x_j*N_j*eps_op + 1[||x||_1 > 0]*N_trees*D_mean*eps_cmp + E_idle`
+  - Exposes explicit **5-component energy anatomy** (`optical_ppg_led_afe_mj`, `low_power_sensors_mj`, `shared_dsp_mj`, `marginal_features_mj`, `classifier_inference_mj`, plus `idle_mj`), normalized relative energy `f3(x) = E(x)/E(1)`, 8-hr night energy (`960` epochs/night, `J/night`), and projected battery life on a `150 mAh / 3.7 V` (`555 mWh = 1,998 J`, `ASSUMPTION`) wearable LiPo cell.
+  - Includes `AdditiveEnergyModel` (amortized per-feature baseline matching `E(0)` and `E(1)` to isolate structural ranking distortion).
+- [`src/energy/mcu_constraints.py`](src/energy/mcu_constraints.py): Computes peak SRAM (RTOS/BLE base + ring buffers + feature state + working memory), Flash (firmware base + quantized tree bytes), and per-epoch latency (ms) against `nrf52840` and `apollo4`, returning normalized violation vector `G(x) = [g_sram, g_flash, g_latency]` for Deb constraint-domination or deterministic repair.
+- [`src/energy/sensitivity.py`](src/energy/sensitivity.py): Runs canonical anatomy evaluation, Additive vs. DAG Kendall-τ / Pareto-domination comparison (`192` masks), PPG LED drive power sweep (`[0.1..5.0] mW`), and `500`-draw `±50%` Monte Carlo perturbation sweep with `ProgressHeartbeat`.
+- [`docs/theory_propositions.md`](docs/theory_propositions.md): Formal statements and proof sketches for:
+  - **Proposition 1 (Submodularity & Optical Cliff Escape)**: `E(x) - E_idle` is normalized, monotone submodular (strictly submodular across shared sensors/DSP nodes), explaining why single-bit mutation stalls at the optical cliff while modality group-block moves amortize it.
+  - **Proposition 2 (Calibration-Regret Bound for Entropy Gating)**: Upper bound linking Tier-0 probability calibration error (`TV` / `ECE`) to expected sensor-escalation regret under entropy thresholding with explicit bounded-margin and Lipschitz assumptions.
+
+### Verified Phase 3A Results (Full Run: `0.285 s`, `150 mAh / 3.7 V`, Default PPG LED = `1.5 mW`, nRF52840 Primary)
+| Mask | `k` | `mJ/epoch` | `J/night` (8 hr) | Projected Nights | `f3` | 5-Component Anatomy (`opt / low / dsp / marg / clf / idle` mJ & %) | MCU (`nRF52840 / Apollo4`) |
+|---|---:|---:|---:|---:|---:|---|---|
+| **`acc_only`** | 33 | `0.3909` | `0.3752` | **`5,324.7`** | `0.00477` | `0.000 / 0.108 / 0.0326 / 0.0097 / 0.0006 / 0.240` (`0.0 / 27.6 / 8.3 / 2.5 / 0.14 / 61.4%`) | `PASS / PASS` |
+| **`non_optical`** (`ACC+EDA+TEMP`) | 52 | `4.3747` | `4.1997` | **`475.8`** | `0.05341` | `0.000 / 4.077 / 0.0436 / 0.0135 / 0.0006 / 0.240` (`0.0 / 93.2 / 1.0 / 0.31 / 0.01 / 5.5%`) | `PASS / PASS` |
+| **`full_set`** | 77 | `81.9017` | `78.6256` | **`25.4`** | `1.00000` | `77.40 / 4.077 / 0.1417 / 0.0425 / 0.0006 / 0.240` (`94.5 / 5.0 / 0.17 / 0.05 / <0.01 / 0.29%`) | `PASS / PASS` |
+
+- **Optical Cliff (`full_set − non_optical`)**: **`+77.5271 mJ/epoch`** (`+0.94659` in `f3`; **`18.72×`** jump vs. `non_optical`; **`199.3×`** `ACC+PPG / ACC` at `1.5 mW`).
+- **PPG LED Drive Power Sweep (`ACC+PPG / ACC` cliff)**: `0.1 mW = 91.9×`, `0.5 mW = 122.6×`, `1.5 mW = 199.3×`, `3.0 mW = 314.5×`, `5.0 mW = 468.0×`.
+- **Additive vs. DAG (`192` masks, analytical proxy utility)**: Kendall-τ = **`0.76853`** (rank disagreement `1 − τ = 0.23147`, `p = 1.98e-56`); **`28 / 45` (`62.22%`)** of additive-optimal masks are strictly dominated under the true shared-cost DAG.
+- **Monte Carlo `±50%` Sensitivity (`500` draws)**: `mean_tau = 1.0000`, `p5_tau = 1.0000`, **exact Pareto/energy rank survival = `100.0%`**.
+- **Outputs (`OUTPUT_DIR/energy/`)**: `energy_summary.json`, `energy_anatomy_canonical.csv`, `led_power_sweep.csv`, `mc_sensitivity_pareto_survival.csv`.
+
+### Running Phase 3A & Tests
+```bash
+# Unit tests: E(0)=E_idle, monotonicity, strict submodularity, zero double-counting, 77-feat coverage, MCU checks (7 passed in 0.15s)
+pytest tests/test_energy_dag.py -v
+
+# Smoke test (<1s, isolated smoke_test/ subfolder)
+python3 -u main.py --stage energy --config configs/energy.yaml --smoke-test
+
+# Full Phase 3A run (500 MC draws, 192 comparison masks, LED sweep; inside tmux with activate_ai)
+python3 -u main.py --stage energy --config configs/energy.yaml
 ```
 
 ## CLI Stages

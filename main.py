@@ -197,6 +197,22 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         return 0
 
+    if args.stage == "energy":
+        import json
+
+        from src.energy.sensitivity import run_energy_stage
+
+        summary = run_energy_stage(
+            cfg,
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            scratch_dir=scratch_dir,
+            smoke_test=args.smoke_test,
+        )
+        print("=== energy Summary ===")
+        print(json.dumps(summary, indent=2))
+        return 0
+
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "
         "Proceed to the corresponding phase module."
