@@ -1,0 +1,30 @@
+seed: 42
+gpu_memory_fraction: 0.85
+max_workers: 16
+
+dataset:
+  name: DREAMT_v2.2.0
+  fs_hz: 64
+  epoch_sec: 30
+  acc_unit: "1/64 g"
+  leading_stage_to_drop: "P"
+  label_map_4class:
+    W: Wake
+    N1: Light
+    N2: Light
+    N3: Deep
+    R: REM
+  label_map_3class:
+    W: Wake
+    N1: NREM
+    N2: NREM
+    N3: NREM
+    R: REM
+  splits:
+    method: subject_grouped_kfold
+    n_folds: 5
+    test_fraction: 0.20
+
+mesa:
+  epoch_sec: 30
+  status: actigraphy_ready_psg_downloading

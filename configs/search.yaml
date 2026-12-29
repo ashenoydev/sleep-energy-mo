@@ -1,0 +1,13 @@
+seed: 42
+max_workers: 16
+algorithm: NSGA-II
+population_size: 80
+n_generations: 100
+objectives:
+  - maximize_macro_f1
+  - minimize_epoch_energy_uj
+  - minimize_sensor_active_fraction
+constraints:
+  zero_leakage_subject_grouped: true
+  smoke_test_population: 8
+  smoke_test_generations: 2

@@ -1,0 +1,14 @@
+# Ambiq Apollo4 MCU Profile
+# WARNING: All numeric constants below are ASSUMPTION until checked against Ambiq Apollo4 datasheet.
+# Actual measured board power: PENDING.
+name: apollo4
+core: ARM Cortex-M4F (SPOT)
+clock_mhz: 96.0
+flash_kb: 2048
+sram_kb: 2752
+vdd_v: 1.8                  # ASSUMPTION
+active_power_mw: 2.0        # ASSUMPTION (subthreshold operation)
+sleep_power_mw: 0.002       # ASSUMPTION (deep sleep w/ RTC)
+energy_per_mac_pj: 12.0     # ASSUMPTION
+wakeup_latency_ms: 0.01     # ASSUMPTION
+board_measurement_status: PENDING

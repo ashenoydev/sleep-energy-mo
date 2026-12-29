@@ -1,0 +1,17 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.parquet
+*.pt
+*.pth
+*.edf
+*.csv
+*.npz
+*.elf
+*.o
+.stignore
+.stfolder
+results/
+logs/
+dgx_results/

@@ -1,0 +1,14 @@
+# Nordic nRF52840 MCU Profile
+# WARNING: All numeric constants below are ASSUMPTION until checked against Nordic PS v1.x datasheet.
+# Actual measured board power: PENDING.
+name: nrf52840
+core: ARM Cortex-M4F
+clock_mhz: 64.0
+flash_kb: 1024
+sram_kb: 256
+vdd_v: 3.0                  # ASSUMPTION
+active_power_mw: 10.0       # ASSUMPTION (DCDC @ 64 MHz)
+sleep_power_mw: 0.006       # ASSUMPTION (System ON, RTC + full RAM retention)
+energy_per_mac_pj: 50.0     # ASSUMPTION
+wakeup_latency_ms: 0.005    # ASSUMPTION
+board_measurement_status: PENDING

@@ -1,0 +1,29 @@
+seed: 42
+mcu_profile: configs/mcu_profiles/nrf52840.yaml
+supply_voltage_v: 3.0  # ASSUMPTION: nominal coin-cell / regulated rail
+
+sensors:
+  # All values below are ASSUMPTION placeholders until verified against exact datasheets / bench measurement (PENDING).
+  ppg_bvp:
+    active_power_mw: 1.50   # ASSUMPTION
+    sleep_power_mw: 0.005   # ASSUMPTION
+    wakeup_energy_uj: 50.0  # ASSUMPTION
+    status: ASSUMPTION
+  acc_xyz:
+    active_power_mw: 0.06   # ASSUMPTION
+    sleep_power_mw: 0.002   # ASSUMPTION
+    wakeup_energy_uj: 5.0   # ASSUMPTION
+    status: ASSUMPTION
+  eda:
+    active_power_mw: 0.12   # ASSUMPTION
+    sleep_power_mw: 0.002   # ASSUMPTION
+    wakeup_energy_uj: 10.0  # ASSUMPTION
+    status: ASSUMPTION
+  temp:
+    active_power_mw: 0.03   # ASSUMPTION
+    sleep_power_mw: 0.001   # ASSUMPTION
+    wakeup_energy_uj: 2.0   # ASSUMPTION
+    status: ASSUMPTION
+
+measurement:
+  board_power_status: PENDING

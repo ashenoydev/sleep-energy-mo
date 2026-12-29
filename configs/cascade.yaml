@@ -1,0 +1,15 @@
+seed: 42
+max_workers: 16
+cascade:
+  stages:
+    - name: tier0_acc_only
+      sensors: [acc_xyz]
+    - name: tier1_acc_temp_eda
+      sensors: [acc_xyz, temp, eda]
+    - name: tier2_full_with_ppg
+      sensors: [acc_xyz, temp, eda, ppg_bvp]
+  calibration:
+    method: temperature_scaling  # fitted on training subjects only
+  threshold_fitting:
+    split: train_subjects_only
+    target_metric: expected_energy_vs_macro_f1

@@ -1,0 +1,21 @@
+seed: 42
+gpu_memory_fraction: 0.85
+max_workers: 16
+includes:
+  data: configs/data.yaml
+  energy: configs/energy.yaml
+  search: configs/search.yaml
+  cascade: configs/cascade.yaml
+  mcu_profile: configs/mcu_profiles/nrf52840.yaml
+stages:
+  - verify_data
+  - features
+  - energy
+  - optimize
+  - cascade
+  - c_export
+  - dl_local
+  - report
+  - mesa_audit
+  - mesa_extract
+  - mesa_eval
