@@ -5,8 +5,9 @@
 ## Status
 - **Phase 0 (Workspace & Scaffold)**: Complete (tagged `phase0`, commit `6a63f82`).
 - **Phase 1 (`verify_data` — Phase-Aligned DREAMT v2.2.0 Audit, Label Maps & Nested CV Splits)**: Complete (tagged `phase1`, commit `f250474`).
-- Empirical modeling results, Pareto fronts, hardware power measurements, and cross-dataset evaluations are **`PENDING`**.
-- Unverified sensor/MCU datasheet constants in `configs/energy.yaml` and `configs/mcu_profiles/*.yaml` are explicitly marked **`ASSUMPTION`**.
+- **Phase 2 (`features` — Strictly Causal Multi-Scale Extraction, Metrics, Tuned HMM & Leak-Free Baselines)**: Complete (tagged `phase2`, commit `64dd660`).
+- Energy modeling, Pareto optimization, adaptive cascades, hardware power measurements, and cross-dataset MESA evaluations are **`PENDING`**.
+- Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
 See [GEMINI.md](GEMINI.md) and [docs/PHASE_STATE.md](docs/PHASE_STATE.md). Key invariants:
@@ -19,7 +20,8 @@ See [GEMINI.md](GEMINI.md) and [docs/PHASE_STATE.md](docs/PHASE_STATE.md). Key i
 ## Repository Layout
 ```text
 SleepEnergyMO/
-├── main.py                      # Pipeline CLI (--stage, --config, --smoke-test)
+├── main.py                      # Pipeline CLI (--stage, --config, --smoke-test, --non-causal-ablation)
+├── run_baselines.py             # Phase 2 nested CV baseline & sanity-check runner
 ├── configs/
 │   ├── data.yaml                # DREAMT v2.2.0 / MESA config & subject-grouped splits
 │   ├── splits/
@@ -32,12 +34,12 @@ SleepEnergyMO/
 ├── src/
 │   ├── utils/                   # paths.py, io_atomic.py, seeding.py, logging_utils.py
 │   ├── audit/                   # label_maps.py, dreamt_audit.py, make_splits.py (Phase 1)
-│   ├── features/                # (Planned) Epoch feature extraction
+│   ├── features/                # registry.py, extract_dreamt.py (Phase 2)
 │   ├── energy/                  # (Planned) Analytical energy modeling
-│   ├── models/                  # (Planned) Tabular & deep learning models
+│   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
 │   ├── search/                  # (Planned) Multi-objective feature selection
 │   ├── cascade/                 # (Planned) Adaptive sensing cascade
-│   └── eval/                    # (Planned) Metrics, calibration, C export, reporting
+│   └── eval/                    # metrics.py (Phase 2); C export & reporting planned
 ├── scripts/
 │   ├── setup_workspace.py       # Creates workspace subfolders and .stignore files
 │   └── check_system.sh          # Checks GPU persistence, sleep targets, disk, ARM GCC, .venv
@@ -45,7 +47,8 @@ SleepEnergyMO/
 │   ├── fixtures/synthetic_sleep.py  # Deterministic DREAMT (64 Hz, phase-offset) & MESA fixtures
 │   ├── test_env_and_atomic_io.py    # Phase 0 verification tests
 │   ├── test_alignment.py            # Phase 1 alignment, P-strip, label-map & signal-health tests
-│   └── test_leakage.py              # Phase 1 nested CV zero-leakage & determinism tests
+│   ├── test_leakage.py              # Phase 1 nested CV zero-leakage & determinism tests
+│   └── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
 ├── docs/                        # PHASE_STATE.md, lab_notes.md, and scaffold documentation
 ├── dgx_bundle/                  # Offload bundle staging
 └── artifact/                    # Manuscript/thesis artifact outputs
@@ -139,8 +142,82 @@ activate_ai
 python3 main.py --stage verify_data --config configs/data.yaml
 ```
 
+## Phase 2: Strictly Causal Multi-Scale Feature Extraction, Metrics, Tuned HMM & Baselines (`features`)
+Phase 2 resolves the two empirical bottlenecks observed in the earlier SAQC-2027 prototype:
+1. **Isolated 30 s windows + intra-epoch `filtfilt`** caused `37.67%` NaNs in PPG Sample Entropy and capped 3-class κ at `0.210` (`TST MAE = 73.0 min`).
+2. **`class_weight="balanced"`** distorted natural sleep priors, inflating `TST MAE` and calibration error.
+
+### Key Modules & Design Guarantees
+- [`src/features/registry.py`](src/features/registry.py): Declares **`77` strictly causal features** across `ACC`, `PPG`, `EDA`, `TEMP`, `CROSS`, and `TIME` with `sensor_group`, `shared_dsp_nodes`, `window_epochs`, `ram_bytes_est` (`ASSUMPTION`), `mcu_cycles_est` (`ASSUMPTION`), and `is_time_feature`. Excludes exact Stage-1 collinear duplicates (`ppg_sd1`, `ppg_sd2`).
+- [`src/features/extract_dreamt.py`](src/features/extract_dreamt.py):
+  - Slices every subject strictly on Phase 1's phase-aligned epoch grid (`psg_epoch_offset_samples` from `dreamt_subject_inventory.csv`).
+  - Runs continuous causal `scipy.signal.sosfilt` (`0.5–3.5 Hz` PPG bandpass, `1.0 Hz` EDA low-pass, `0.05 Hz` tonic decomposition) **from sample 0** so IIR transients settle during leading `P` epochs; drops `P` and interior `Missing` epochs cleanly after slicing.
+  - Builds strictly causal multi-scale trailing rolling context (`[t-W+1 ... t]` valid epochs only): ACC 2/5/10/30-min ENMO & activity count stats + 10/30-min causal LIDS; **5-min causal sliding IBI buffer** for Welch HRV (`VLF`, `LF`, `HF`, `LF/HF`) & SampEn (`m=2`, `r=0.2σ`); 5/15-min HR stats & delta from 30-min trailing median; EDA 5/15-min SCR rate & tonic drift; TEMP 5/15/30-min slope & delta from first-10-min baseline; causal expanding median/IQR scaling; `time_since_start_min` & causal `night_block_id` (`B=6` 60-min blocks).
+  - **No silent imputation**: invalid PPG epochs (spectral SNR `< 0 dB` or `< 3` systolic peaks) and outlier IBIs (`[300, 2000] ms` or `>35%` median jump) remain `NaN`.
+  - Supports `--non-causal-ablation` (`sosfiltfilt` + whole-night z-scoring) written to a separate Parquet cache for Ablation A12.
+  - Parallelized via `joblib` (`max_workers <= 16`), writes Parquet atomically (`SCRATCH_DIR -> DATA_DIR`), and logs per-DSP-node timing to `OUTPUT_DIR/features/extraction_timing.json`.
+- [`src/eval/metrics.py`](src/eval/metrics.py) & [`docs/metrics.md`](docs/metrics.md): Pooled and per-subject 4/3/5-class Cohen's κ, Macro-F1, Weighted-F1, Balanced Accuracy (silencing benign sklearn `y_pred contains classes not in y_true` warnings on N3-absent subjects), per-class P/R/F1, Brier/ECE calibration, direct PSG-derived night endpoints (`TST`, `SE`, `SOL` from first post-`P` epoch `t=1`, `WASO`, `REM%`, direct `N3%` with no cohort-prior proxy), and leak-free Composite Normalized Error `f2` scaled by outer-train-fold mean-predictor MAE.
+- [`src/models/temporal_smoother.py`](src/models/temporal_smoother.py): Discriminative-hybrid `CausalHMMSmoother` (forward filter & online Viterbi, `decision_delay_sec = 0.0`) vs. per-epoch (`0.0 s`) vs. non-causal 5-epoch centered smoothing (`60.0 s`). Tunes `prior_power ∈ {0.0, 0.15, 0.30, 0.50}` and `trans_damping ∈ {0.0, 0.25}` **strictly on inner validation folds** to maximize κ without degrading `f2`.
+- [`src/models/baselines.py`](src/models/baselines.py), [`src/models/sanity_checks.py`](src/models/sanity_checks.py) & [`run_baselines.py`](run_baselines.py): Evaluates `A0` (majority, ACC heuristic), `A1`–`A3` (single-sensor, `ACC+PPG`, non-optical `ACC+EDA+TEMP`), `A4` (balanced vs. unweighted natural vs. inner-fold temperature-scaled LightGBM, RF, XGBoost, LogReg imputed inside train fold only), time-feature ablation (`with` vs. `without`), temporal smoothing, and shuffled / `+10-epoch` / `+120-epoch` sanity checks on frozen `5×3` nested CV splits.
+
+### Verified Phase 2 Feature Extraction (Full 100 Subjects, Exact Phase-1 Match)
+| Metric | Value |
+|---|---|
+| Causal Parquet cache | `DATA_DIR/features/dreamt_causal_features.parquet` (`39.76 MB`, `80,189 × 85`: `77` features + `8` meta) |
+| Non-causal ablation cache (A12) | `DATA_DIR/features/dreamt_noncausal_features.parquet` (`39.64 MB`, `80,189` rows) |
+| Valid epochs / stage totals | Exact match to Phase 1: `80,189` (`W=20,144`, `N1=8,836`, `N2=40,092`, `N3=2,704`, `R=8,413`); `232` mixed epochs |
+| Extraction runtime (`16` workers) | Causal: **`65.425 s`** \| Non-causal: `66.378 s` |
+| Overall missingness | **`0.250%`** (`ACC/EDA/TEMP = 0.000%`) |
+| PPG SQI pass rate | **`99.227%`** |
+| PPG HRV / SampEn NaN% | `hr=0.773%`, `rmssd=0.774%`, `vlf/lf/hf/lf_hf_5m=0.798%`, **`ppg_sampen_5m=0.600%`** (down from **`37.67%`**) |
+| Top DSP node CPU cost | `ppg_hrv_buf5m=7.176 ms/ep`, `ppg_sqi_peaks=1.273 ms/ep`, `causal_scaling=0.303 ms/ep`, `acc_basic=0.155 ms/ep`, `eda_filter_sos=0.132 ms/ep` |
+
+> Note: `n_mixed_epochs=232` in the valid feature cache vs. `233` in Phase 1 because 1 mixed epoch was an interior `Missing` epoch excluded after slicing.
+
+### Verified Phase 2 Baseline Results (5-Fold Outer × 3-Fold Inner, 80,189 Epochs)
+| Scheme (Runtime) | Model | Pooled κ / MF1 | Subject κ±SD / MF1 | TST MAE | `f2` | Brier / ECE |
+|---|---|---:|---:|---:|---:|---:|
+| **4-class** (`296.0s`) | `A4_lgbm_balanced` | `0.3363 / 0.4755` | `0.3111±0.148 / 0.3998` | `47.62 m` | `1.0071` | `0.5011 / 0.0458` |
+| **4-class** | `A4_lgbm_natural_cal` | `0.3181 / 0.3990` | `0.3013±0.150 / 0.3619` | **`46.34 m`** | **`0.9643`** | **`0.4589 / 0.0462`** |
+| **4-class** | `A4_lgbm_natural_notime` | `0.3090 / 0.3914` | `0.2869±0.150 / 0.3540` | `49.65 m` | `1.0332` | `0.4744 / 0.0744` |
+| **4-class** | `A3_nonoptical` | `0.2717 / 0.3493` | `0.2479±0.159 / 0.3231` | `50.87 m` | `1.0620` | `0.4972 / 0.0801` |
+| **3-class** (`235.7s`) | `A4_lgbm_balanced` | `0.3668 / 0.5660` | `0.3442±0.153 / 0.5204` | `47.67 m` | `1.0548` | `0.4511 / 0.0340` |
+| **3-class** | `A4_lgbm_natural_cal` | `0.3547 / 0.5220` | `0.3373±0.162 / 0.4912` | **`47.14 m`** | **`1.0141`** | **`0.4063 / 0.0367`** |
+| **3-class** | `A4_lgbm_natural_notime` | `0.3417 / 0.5135` | `0.3202±0.158 / 0.4782` | `48.74 m` | `1.0770` | `0.4164 / 0.0502` |
+| **3-class** | `A3_nonoptical` | `0.3002 / 0.4523` | `0.2706±0.166 / 0.4333` | `50.76 m` | `1.1295` | `0.4454 / 0.0638` |
+| **5-class** (`332.4s`) | `A4_lgbm_natural_cal` | `0.2982 / 0.3268` | `0.2794±0.136 / 0.2929` | **`45.50 m`** | **`0.9528`** | `0.5605 / 0.0449` |
+
+- **SAQC-2027 → Phase 2 (3-class)**: pooled κ improved from **`0.210 → 0.3547`** (unweighted) / **`0.3668`** (balanced); TST MAE dropped from **`73.0 → 45.98 min`** (`A4_lgbm_natural_cal` + causal HMM forward).
+- **Time-feature ablation (`with − without`)**: 4-class pooled κ **`+0.0091`** (`TST −3.31 min`); 3-class pooled κ **`+0.0130`** (`TST −1.60 min`).
+- **Temporal Smoothing (inner-fold tuned `prior_power ∈ {0.0, 0.15, 0.30, 0.50}`, `trans_damping=0.0`)**:
+  - **4-class**: `per_epoch` (`0 s`) κ `0.3181`, MF1 `0.3990`, TST `46.34 m`, `f2=0.9643` \| **`causal_hmm_forward` (`0 s`)** uncal κ **`0.3196`**, MF1 `0.4249`, TST `46.26 m`, `f2=0.9589`; cal κ **`0.3187`**, MF1 **`0.4426`**, TST **`45.07 m`**, `f2=0.9711` (fixed from prior `prior_power=1.0` κ `0.2423`, `f2=1.8966`) \| `noncausal_centered_5ep` (`60 s`) cal κ `0.3166`, TST `48.46 m`, `f2=1.0104`.
+  - **3-class**: `per_epoch` (`0 s`) κ `0.3547`, TST `47.14 m`, `f2=1.0141` \| **`causal_hmm_forward` (`0 s`)** cal κ `0.3533`, MF1 **`0.5582`**, TST **`45.98 m`**, **`f2=1.0022`** (uncal κ `0.3551`, `f2=1.0051`) \| `noncausal_centered_5ep` (`60 s`) cal κ `0.3536`, TST `48.99 m`, `f2=1.0623`.
+- **Sanity Checks (real / shuffled / `+10-epoch` / `+120-epoch` κ)**:
+  - `primary_4class`: `0.31988` / **`-0.00000`** (`PASS`) / `0.32023` / **`0.09624`** (`PASS`)
+  - `secondary_3class`: `0.35687` / **`-0.00002`** (`PASS`) / `0.34955` / **`0.11359`** (`PASS`)
+  - `secondary_5class`: `0.30041` / **`0.00011`** (`PASS`) / `0.29460` / **`0.08953`** (`PASS`)
+  - (`+10 epochs = 5 min` overlaps with 15–30 min causal trailing windows and sleep bout persistence; `+120 epochs = 60 min` drops κ by ~70% across all schemes.)
+
+### Running Phase 2 & Tests
+```bash
+# Causality & collinear-drop unit tests (3 passed in 3.28s)
+pytest tests/test_causality.py -v
+
+# Smoke tests (<30s each, isolated smoke_test/ subfolders)
+python3 main.py --stage features --config configs/data.yaml --smoke-test --subjects 2
+python3 run_baselines.py --config configs/data.yaml --smoke-test --subjects 4 --sanity-checks
+
+# Full 100-subject extraction & nested CV baselines (inside tmux with activate_ai)
+python3 main.py --stage features --config configs/data.yaml
+python3 main.py --stage features --config configs/data.yaml --non-causal-ablation
+python3 run_baselines.py --config configs/data.yaml \
+  --features-parquet /data/shenoy_workspace/Syncthing/Heavy_Data/SleepEnergyMO/features/dreamt_causal_features.parquet \
+  --schemes primary_4class secondary_3class secondary_5class \
+  --sanity-checks
+```
+
 ## CLI Stages
-`main.py` accepts `--stage {verify_data,features,energy,optimize,cascade,c_export,dl_local,report,mesa_audit,mesa_extract,mesa_eval,all} --config <yaml> [--smoke-test] [--subjects N]` and logs config hash, seed, git hash, Python version, worker cap, GPU memory cap, and resolved output paths.
+`main.py` accepts `--stage {verify_data,features,energy,optimize,cascade,c_export,dl_local,report,mesa_audit,mesa_extract,mesa_eval,all} --config <yaml> [--smoke-test] [--subjects N] [--non-causal-ablation]` and logs config hash, seed, git hash, Python version, worker cap, GPU memory cap, and resolved output paths.
 
 ```bash
 python3 main.py --stage verify_data --config configs/data.yaml --smoke-test --subjects 2
