@@ -10,7 +10,8 @@
 - **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (commit `f466698`).
 - **Phase 4A (`cascade` — Strictly Causal 3-Tier Adaptive Sensing Cascade & A10–A12 Ablations)**: Complete (tagged `phase4a`, commit `1f4d131`).
 - **Phase 4B (Diagnostics, Robustness, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
-- DL baselines, Nordic PPK2 hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 5A (`dl_local` — Local RTX 4070 SUPER Sequence DL Baselines & Raw 64 Hz Export)**: Complete (tagged `phase5a`, commit `56e24df`).
+- DGX A100 raw-signal DL baselines (Phase 5B), Nordic PPK2 hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -30,6 +31,7 @@ SleepEnergyMO/
 ├── run_moead.py                 # Phase 3B MOEA/D comparator wrapper
 ├── run_mofs_comparators.py      # Phase 3B Random, Single-Obj, A8a–A8c & MO-GWO wrapper
 ├── run_cascade.py               # Phase 4A strictly causal 3-tier adaptive sensing cascade runner
+├── run_dl_local.py              # Phase 5A local RTX 4070 SUPER sequence DL baseline runner
 ├── configs/
 │   ├── data.yaml                # DREAMT v2.2.0 / MESA config & subject-grouped splits
 │   ├── splits/
@@ -44,7 +46,7 @@ SleepEnergyMO/
 │   ├── audit/                   # label_maps.py, dreamt_audit.py, make_splits.py (Phase 1)
 │   ├── features/                # registry.py, extract_dreamt.py (Phase 2)
 │   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (3A), c_export.py (4B)
-│   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
+│   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (2), dl_feature_seq.py (5A)
 │   ├── search/                  # operators.py, mofs.py (Phase 3B)
 │   ├── cascade/                 # tiers.py, gate.py, simulate.py (4A), audits_and_robustness.py (4B)
 │   └── eval/                    # metrics.py (Phase 2); reporting planned
@@ -61,9 +63,10 @@ SleepEnergyMO/
 │   ├── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
 │   ├── test_search_operators.py     # Phase 3B mutation, repair, seeding, LRU cache & HV tests
 │   ├── test_cascade_causality.py    # Phase 4A strict causality, buffer-fill, warm-up, dwell & SQI tests
-│   └── test_c_export.py             # Phase 4B naive FP64, soa_fp32, soa_int16, NaN & C99 tests
+│   ├── test_c_export.py             # Phase 4B naive FP64, soa_fp32, soa_int16, NaN & C99 tests
+│   └── test_dl_local_causality.py   # Phase 5A Causal1DTCN causality, BiGRU non-causal, scaler & MCU tests
 ├── docs/                        # PHASE_STATE.md, datasheet_provenance_audit.md, lab_notes.md
-├── dgx_bundle/                  # Offload bundle staging
+├── dgx_bundle/                  # prepare_raw_tensors.py (Phase 5A raw 64 Hz float16 export for Phase 5B)
 └── artifact/                    # Manuscript/thesis artifact outputs
 ```
 
@@ -478,6 +481,70 @@ python3 -u main.py --stage c_export --config configs/cascade.yaml --smoke-test
 # Full Phase 4B runs (inside tmux with activate_ai)
 python3 -u -m src.cascade.audits_and_robustness --config configs/cascade.yaml
 python3 -u main.py --stage c_export --config configs/cascade.yaml
+```
+
+## Phase 5A: Local RTX 4070 SUPER Sequence DL Baselines & Phase-Aligned Raw 64 Hz Export (`dl_local`)
+> **Status Stamp**: `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER` | **Board Power**: `PENDING` | **Constants**: `ASSUMPTION`
+
+Phase 5A trains two padded/loss-masked full-night sequence deep learning baselines over the **77 causal features** (concatenated with **77 explicit binary missingness mask channels**, `in_dim=154`) across the exact frozen **5 outer subject folds (`100` subjects / `80,189` phase-aligned valid epochs)** on the local **RTX 4070 SUPER (12 GB VRAM)** to anchor the Accuracy–Energy–MCU frontier (Table 7) against our 532.7 KB Cortex-M4F LightGBM cascade, and exports compact phase-aligned raw 64 Hz DREAMT tensors for the DGX A100 phase (Phase 5B).
+
+### Key Modules & Zero-Leakage Design
+- [`src/models/dl_feature_seq.py`](src/models/dl_feature_seq.py) & [`run_dl_local.py`](run_dl_local.py):
+  - **`FoldFeatureScaler`**: Fits per-feature median imputation + IQR robust scaling strictly inside each outer training fold, concatenates binary missingness mask channels (`1.0` where raw value is non-finite, else `0.0`), and clips scaled values to `[-10.0, 10.0]`.
+  - **`Causal1DTCN`** (`decision_delay_sec = 0`, strictly causal comparator): 1×1 pointwise stem + 4 residual dilated causal Conv1d blocks (`hidden_dim=96`, `kernel_size=3`, dilations `[1, 2, 4, 8]`, receptive field = `61` epochs / `30.5 min` causal history, left-only padding, per-timestep `LayerNorm` to prevent time-axis normalization leakage).
+  - **`CNNBiGRU`** (`decision_delay_sec = "whole_night"`, non-causal upper-bound reference): symmetric `Conv1d(k=5)` stem + 2-layer bidirectional `GRU(hidden_size=64)` using `pack_padded_sequence` / `pad_packed_sequence` so padding never leaks into backward states.
+  - Training setup: `torch.amp.autocast('cuda', dtype=torch.bfloat16)`, VRAM cap `0.85` (~10.2 GB), `AdamW` (`lr=1e-3`, `weight_decay=1e-2`), `CosineAnnealingLR`, gradient clipping `1.0`, natural priors (unweighted `CrossEntropyLoss`, `ignore_index=-100`), inner-fold validation early stopping on subject-wise κ₄ (`patience=12`), inner-fold temperature scaling (zero test-fold peeking), atomic checkpoints (`SCRATCH_DIR -> DATA_DIR/checkpoints/dl_local/`), and live per-epoch console + atomic `live_progress.json` updates.
+  - Analytical MCU & energy estimator: exact parameter count, INT8/FP32 Flash bytes, streaming ring-buffer vs. whole-night bidirectional activation SRAM bytes, MACs/FLOPs per 30 s epoch, and 5-component energy anatomy matching [`src/energy/dag.py`](src/energy/dag.py) (`eps_op = 232 pJ`, `150 mAh / 3.7 V`).
+  - Note: Both DL models train directly on `primary_4class` (matching Phase 2/4A LightGBM); `secondary_3class` is computed by collapsing `[W, Light+Deep, REM]`, while `secondary_5class` is explicitly marked not applicable (no N1/N2 split predicted).
+- [`dgx_bundle/prepare_raw_tensors.py`](dgx_bundle/prepare_raw_tensors.py): Slices every subject's raw 64 Hz `BVP`, `ACC_X`, `ACC_Y`, `ACC_Z` strictly using Phase 1's `psg_epoch_offset_samples` / `n_total_epochs` / `n_valid_epochs` from `OUTPUT_DIR/audit/dreamt_subject_inventory.csv`, verifies exact 1-to-1 `(subject_id, epoch_idx, abs_epoch_idx, stage_4, stage_3, stage_5)` match against `DATA_DIR/features/dreamt_causal_features.parquet`, asserts exact `80,189` valid epochs, logs live `ProgressHeartbeat`, and writes atomically via `SCRATCH_DIR -> DATA_DIR/dgx_export/dreamt_raw_64hz_f16.npz` (+ `.sha256` sidecar).
+
+### Verified Phase 5A Results (5 Outer Folds, `100` Subjects / `80,189` Epochs, RTX 4070 SUPER `bfloat16`)
+- **Total Wall Time**: **`141.42 s`** (`Causal1DTCN`: `48.71 s`, `CNNBiGRU`: `92.41 s`) | **Peak VRAM**: **`177.16 MB`**
+- **Early-Stopping Best Epochs (F0–F4)**: `Causal1DTCN = [13, 8, 7, 13, 15]` | `CNNBiGRU = [11, 31, 15, 15, 20]`
+
+| Model (Delay) | Pooled κ₄ / MF1 / BalAcc | Subject κ₄±SD / MF1±SD | Pooled κ₃ / MF1 | TST / WASO / SOL MAE | `SE` / `REM` / `N3` MAE | ECE (pre→post) / Brier (post) |
+|---|---|---|---|---|---|---|
+| **`Causal1DTCN`** (`0 s`) | `0.27154 / 0.39047 / 0.37833` | `0.25372±0.14472 / 0.33936±0.07945` | `0.29827 / 0.48589` | `55.73m / 43.08m / 18.55m` | `14.16% / 10.85% / 4.03%` | `0.08016→0.04487 / 0.50304` |
+| **`CNNBiGRU`** (`whole_night`) | `0.31060 / 0.42166 / 0.40638` | `0.29107±0.16521 / 0.36316±0.09126` | `0.34082 / 0.52204` | `55.08m / 43.89m / 22.94m` | `13.95% / 10.48% / 4.55%` | `0.11071→0.03782 / 0.48793` |
+
+#### Per-Class 4-Class Precision / Recall / F1 (Pooled OOF, Calibrated)
+| Model | Wake (`n=20,144`) | Light (`n=48,928`) | Deep / N3 (`n=2,704`) | REM (`n=8,413`) |
+|---|---|---|---|---|
+| **`Causal1DTCN`** | `0.568 / 0.537 / 0.552` | `0.680 / 0.806 / 0.738` | `0.425 / 0.075 / 0.128` | `0.302 / 0.095 / 0.144` |
+| **`CNNBiGRU`** | `0.587 / 0.579 / 0.583` | `0.698 / 0.793 / 0.742` | `0.298 / 0.097 / 0.146` | `0.342 / 0.157 / 0.215` |
+
+#### Table 7 Anchor: Sequence DL Baselines vs. Phase 4A/4B Cortex-M4F LightGBM Cascade
+| Model | Delay | κ₄ / MF1 / TST MAE | `E` (`mJ/ep`) (inf) | Nights `+0/+50/+100uW` | Params / MACs | Flash / Act SRAM (est.) | nRF52840 / Apollo4 |
+|---|---|---|---|---|---|---|---|
+| **`static_tier2`** (Ph 4A/4B) | `0 s` | **`0.3376 / 0.4492 / 45.6m`** | `80.29` | `25.9 / 25.5 / 25.0` | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`A10c_time_of_night_b6`** | `0 s` | `0.3189 / 0.4402 / 46.3m` | **`51.69`** | **`40.3 / 39.1 / 38.1`** | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`A11b_entropy_cal_sqi`** | `0 s` | `0.3157 / 0.4299 / 44.4m` | `55.37` | `37.6 / 36.6 / 35.7` | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`Causal1DTCN`** (INT8) | `0 s` | `0.2715 / 0.3905 / 55.7m` | `82.011` (`0.110`) | `25.38 / 24.92 / 24.48` | `238,948 / 236,352` | `239,204 B` / `6,144 B` | `PASS` / `PASS` (`FP32`: `FAIL`/`PASS`) |
+| **`CNNBiGRU`** (INT8) | `night` | `0.3106 / 0.4217 / 55.1m` | `81.998` (`0.097`) | `25.38 / 24.93 / 24.49` | `211,428 / 209,600` | `211,684 B` / **`215,168 B`** | **`FAIL` (SRAM `140.1%`)** / `PASS` |
+
+*\*`532,736 B` is the real compiled ARM Cortex-M4F Flash footprint for all 3 cascade tiers combined (`0 B` static SRAM).*
+- **Key Takeaway**: On this 100-subject clinical apnea-lab cohort, our strictly causal LightGBM cascade outperforms **both** the causal `Causal1DTCN` (`+0.0661` κ₄, `−10.1 m` TST MAE vs. `static_tier2`) and the non-causal whole-night `CNNBiGRU` (`+0.0270` κ₄, `−9.5 m` TST MAE), while cutting sensing energy by `32–37%` (`A11b`/`A10c`).
+
+### Verified Raw 64 Hz Export for Phase 5B (DGX A100)
+- **Archive**: `DATA_DIR/dgx_export/dreamt_raw_64hz_f16.npz` (`+ .sha256` sidecar & `dreamt_raw_64hz_f16_meta.json`)
+- **Shape / Dtype**: **`(80189, 4, 1920)`** `float16` (`channels = ['BVP', 'ACC_X', 'ACC_Y', 'ACC_Z']`, `nan_pct = 0.0%`)
+- **Verification**: `n_subjects = 100`, `total_valid_epochs = 80,189`, **`exact_1to1_features_match = true`**, **`exact_80189_check = true`**
+- **Size / Runtime**: **`326,687,320 B` (`311.553 MB`)**, export wall `187.89 s` (`np.savez_compressed = 20.06 s`)
+- **SHA256**: `57a527b6a1043f19c2fa7f5c2b45581b0d46fb9d4cd0c2193720615126b25e83` (sidecar & metadata verified)
+- **Outputs**: `OUTPUT_DIR/dl_baselines/{dl_local_summary.json, oof_preds_dl_local.parquet, live_progress.json, per_subject_Causal1DTCN.csv, per_subject_CNNBiGRU.csv}` and `DATA_DIR/checkpoints/dl_local/{Causal1DTCN,CNNBiGRU}_fold{0..4}.pt`.
+
+### Running Phase 5A & Tests
+```bash
+# Causality, BiGRU non-causal, scaler/mask & MCU anatomy tests (4 passed in 1.65s)
+pytest tests/test_dl_local_causality.py -v
+
+# Smoke tests (<10s each, isolated smoke_test/ subfolders)
+python3 -u run_dl_local.py --config configs/data.yaml --smoke-test --subjects 4 --epochs 1 --folds 1
+python3 -u dgx_bundle/prepare_raw_tensors.py --config configs/data.yaml --smoke-test --subjects 2
+
+# Full 5-fold local DL baselines & 100-subject raw 64 Hz export (inside tmux with activate_ai)
+python3 -u run_dl_local.py --config configs/data.yaml --epochs 60
+python3 -u dgx_bundle/prepare_raw_tensors.py --config configs/data.yaml
 ```
 
 ## CLI Stages
