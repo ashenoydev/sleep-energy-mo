@@ -1,48 +1,38 @@
 # SleepEnergyMO — Phase State
 
 ## Last Completed Phase
-- **Phase 3A (`energy` — Shared-Cost Energy DAG, MCU Constraints, Sensitivity & Theory)** — COMPLETE (2026-12-29, pending commit)
-- Prior: **Phase 2 (`features`, 100 subj / 80,189 ep / 77 causal)** | **Phase 1 (`verify_data`, `6b0000a3...`)** | **Phase 0 (`phase0`)**
+- **Phase 3B (`optimize` — Nested Tri-Objective MOFS Engine)** — COMPLETE (2026-12-30, pending commit)
+- Prior: **Phase 3A (`energy`, 77 feat / 13 DSP)** | **Phase 2 (`features`, 100 subj / 80,189 ep / 77 causal)** | **Phase 1 (`verify_data`, `6b0000a3...`)**
 
-## Verified Environment & Phase 1–2 Anchor
-- **Venv**: `CODE_DIR/.venv/bin/activate` (`Python 3.14.4`, `CUDA: True`, `RTX 4070 SUPER`, VRAM frac `0.85`, `MAX_WORKERS=16`)
-- **Phase 1–2 Anchor**: `100` subj, `80,189` valid epochs (`W=20,144, N1=8,836, N2=40,092, N3=2,704, R=8,413`, `232` mixed), `77` causal features (`dreamt_causal_features.parquet`, `39.76 MB`, `65.425 s`), `5×3` `StratifiedGroupKFold` (`dreamt_cv_splits.json` SHA256 `6b0000a3...`)
+## Verified Environment & Phase 1–3A Anchor
+- **Venv**: `CODE_DIR/.venv/bin/activate` (`Python 3.14.4`, `CUDA: True`, `RTX 4070 SUPER`, `MAX_WORKERS=16`)
+- **Dataset Anchor**: `100` subj, `80,189` valid epochs, `77` causal features (`dreamt_causal_features.parquet`, `39.76 MB`), `5×3` `StratifiedGroupKFold` (`dreamt_cv_splits.json` SHA256 `6b0000a3...`)
+- **Phase 2 Full-Set Anchor (4-class)**: `A4_lgbm_natural_cal` κ=`0.3181`, MF1=`0.3990`, TST=`46.34 m`, `f2=0.9643` | `A3_nonoptical` κ=`0.2717`, TST=`50.87 m`, `f2=1.0620`
+- **Phase 3A Energy DAG** (`ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER`; constants=`ASSUMPTION`; board=`PENDING`): `acc_only=0.3909 mJ/ep (f3=0.00477)` | `non_optical=4.3747 mJ/ep (f3=0.05341)` | `full_set=81.9017 mJ/ep (f3=1.000)` | Optical cliff **`+77.53 mJ/ep` (`18.72×` vs `non_opt`)**
 
-## Verified Phase 2 Baselines (5×3 Nested CV, 80,189 Epochs)
-| Scheme | Model | Pool κ / MF1 | Subj κ±SD / MF1 | TST MAE | `f2` | Brier / ECE |
-|---|---|---:|---:|---:|---:|---:|
-| **4-class** | `A4_lgbm_balanced` | `0.3363 / 0.4755` | `0.3111±0.148 / 0.3998` | `47.62 m` | `1.0071` | `0.5011 / 0.0458` |
-| **4-class** | `A4_lgbm_natural_cal` | `0.3181 / 0.3990` | `0.3013±0.150 / 0.3619` | **`46.34 m`** | **`0.9643`** | **`0.4589 / 0.0462`** |
-| **4-class** | `A3_nonoptical` | `0.2717 / 0.3493` | `0.2479±0.159 / 0.3231` | `50.87 m` | `1.0620` | `0.4972 / 0.0801` |
-| **3-class** | `A4_lgbm_balanced` | `0.3668 / 0.5660` | `0.3442±0.153 / 0.5204` | `47.67 m` | `1.0548` | `0.4511 / 0.0340` |
-| **3-class** | `A4_lgbm_natural_cal` | `0.3547 / 0.5220` | `0.3373±0.162 / 0.4912` | **`47.14 m`** | **`1.0141`** | **`0.4063 / 0.0367`** |
-| **3-class** | `A3_nonoptical` | `0.3002 / 0.4523` | `0.2706±0.166 / 0.4333` | `50.76 m` | `1.1295` | `0.4454 / 0.0638` |
-| **5-class** | `A4_lgbm_natural_cal` | `0.2982 / 0.3268` | `0.2794±0.136 / 0.2929` | **`45.50 m`** | **`0.9528`** | `0.5605 / 0.0449` |
+## Verified Phase 3B Search Budget & Multi-Fidelity Setup
+- **Budget**: `pop=48, gen=35, seeds=3, outer_folds=5` (`25,920` logical evals/EA method; `8×2` parallel threads; `search_lgbm n_est=60/max_bin=63` → Spearman `r(f1)=0.9758, r(f2)=0.9394` vs `n_est=120`; `final_lgbm n_est=200`).
+- **Total Wall-Clock Runtime**: `nsga2=4.43 h` (`15,945 s`) | `moead=4.24 h` (`15,254 s`) | `comparators=14.38 h` (`51,782 s`) → **Total `23.05 h`** (`82,980 s`).
+- **Unified Global Reference**: `ref_pt=(1.0, 1.5, 1.05)`, `ref_front_sz=277`, `ref_hv=0.19634` (`ref_hv_norm=0.12466`). `4,398` archive rows (`4,282` unique masks); `f3` span **`0.00294–0.99997`** (`0.2406–81.8997 mJ/ep`); **`49.2%`** non-optical (`f3<=0.06`), **`39.5%`** ACC-like (`f3<=0.01`).
 
-- **Causal HMM_fwd (0s, inner-tuned `prior_power`)**: 4c cal κ `0.3187`, MF1 `0.4426`, TST `45.07 m`, `f2=0.9711`; 3c cal κ `0.3533`, MF1 `0.5582`, TST `45.98 m`, `f2=1.0022`.
-- **Sanity (real / shuf / `+10ep` / `+120ep` κ)**: 4c `0.3199/-0.0000/0.3202/0.0962` | 3c `0.3569/-0.0000/0.3496/0.1136`.
+## Phase 3B Unified HV / IGD / Stability / Operating Point (15 runs/EA, 0 fallbacks, nRF/Ap4 15/15 PASS)
+| Method | Evals / Uniq | Hit% (In/X) | HV / `hv_norm` | IGD | Jaccard | Sel `k` / `f3` (`mJ/ep`) | Test PE κ₄ / MF1 / `f2` / TST | Test HMM κ₄ / `f2` / TST |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| **`nsga2`** (proposed) | 25920 / 24591 | `4.9 / 5.1%` | `0.16650 / 0.10571` | **`0.03579`** | `0.2245` | **`10.3 / 0.0682` (`5.59`)** | `0.2820 / 0.3550 / 1.0269 / 47.49m` | `0.2605 / 1.0067 / 48.73m` |
+| **`moead`** | 25920 / 20658 | `20.3 / 20.3%` | **`0.16721 / 0.10616`** | `0.04002` | **`0.2699`** | `18.0 / 0.0687` (`5.63`) | **`0.2874 / 0.3636 / 1.0240 / 47.54m`** | `0.2626 / 1.0201 / 49.61m` |
+| **`nsga2_no_mod_mut`** (A8c) | 25920 / 23745 | `5.3 / 8.4%` | `0.16548 / 0.10507` | `0.03464` | `0.2281` | `10.1 / 0.1313` (`10.75`) | `0.2814 / 0.3535 / 1.0182 / 48.01m` | `0.2587 / 1.0049 / 49.19m` |
+| **`nsga2_additive`** (A8b) | 25920 / 23501 | `4.9 / 9.3%` | `0.16465 / 0.10454` | `0.03570` | `0.2031` | `11.1 / 0.2073` (`16.98`) | `0.2841 / 0.3628 / 1.0266 / 47.65m` | `0.2651 / 1.0242 / 49.99m` |
+| **`nsga2_no_night`** (A8a) | 25920 / 23343 | `5.4 / 9.9%` | `0.15519 / 0.09853` | `0.05064` | `0.2303` | `10.9 / 0.1941` (`15.90`) | `0.2841 / 0.3624 / 1.0304 / 47.80m` | `0.2689 / 1.0214 / 48.55m` |
+| **`random`** (matched) | 8239 / 8155 | `1.0 / 1.0%` | `0.15742 / 0.09995` | `0.04973` | — | — | — | — |
+| `mrmr`/`l1`/`greedy` (×4) | 60 rows | — | `0.12993 / 0.08250` | `0.25847` | — | stuck `k=43/52, f3<=0.0534` | — | — |
 
-## Verified Phase 3A Energy DAG (`energy`, `0.285 s`, `77` feat, `13` DSP nodes)
-> Stamp: **`ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER`** | All datasheet constants = **`ASSUMPTION`** | Board power = **`PENDING`**.
-> Battery baseline: `150 mAh / 3.7 V = 555 mWh = 1,998 J` (`960` epochs / 8-hr night, default PPG LED = `1.5 mW`, nRF52840 primary).
+- **Prop-1 (`nsga2` vs A8c `p_mod=0`)**: `+0.00102` HV, **`1.92×` lower selected energy** (`5.59` vs `10.75 mJ/ep`), `+0.0006` PE κ₄.
+- **DAG vs Additive (`nsga2` vs A8b)**: **`3.04×` lower selected energy** (`5.59` vs `16.98 mJ/ep`).
+- **Night Objective (`nsga2` vs A8a)**: `+0.01131` HV, `−29%` IGD, **`2.84×` lower selected energy** (`5.59` vs `15.90 mJ/ep`).
+- **Natural vs Balanced (inner F0–4)**: `full_set` `f2=1.0120` vs `1.1474` (`+0.1354`); `nsga2_sel` `f2=1.0147` vs `1.4294` (`+0.4148`, κ₄ `0.2893` vs `0.2357`).
+- **MC 500-draw indep ±50% (empirical archive)**: `nsga2` (`923` masks) `tau=0.9969`, overall flip `0.15%`, within-tier `0.58%` | `moead` (`763`) `tau=0.9916`, flip `0.42%`, within-tier `2.01%` | `comparators` (`2,608`) `tau=0.9977`, flip `0.12%`, within-tier `0.57%` | Canonical tiers: `tau=1.000` (`100%` surv).
 
-| Mask | `k` | `mJ/ep` | `J/night` | Nights | `f3` | 5-Comp Shares (`opt / low / dsp / marg / clf / idle`) | MCU (`nRF/Ap4`) |
-|---|---:|---:|---:|---:|---:|---|---|
-| `acc_only` | 33 | `0.3909` | `0.3752` | `5324.7` | `0.00477` | `0.0 / 27.6 / 8.3 / 2.5 / 0.14 / 61.4%` | `PASS / PASS` |
-| `non_optical` | 52 | `4.3747` | `4.1997` | `475.8` | `0.05341` | `0.0 / 93.2 / 1.0 / 0.31 / 0.01 / 5.5%` | `PASS / PASS` |
-| `full_set` | 77 | `81.9017` | `78.6256` | `25.4` | `1.00000` | `94.5 / 5.0 / 0.17 / 0.05 / <0.01 / 0.29%` | `PASS / PASS` |
-
-- **Optical cliff (`full_set − non_optical`)**: **`+77.5271 mJ/ep`** (`+0.94659` in `f3`; `18.72×` vs `non_optical`, `199.3×` `ACC+PPG/ACC` at `1.5 mW`).
-- **LED sweep (`[0.1, 0.5, 1.5, 3.0, 5.0] mW`)**: `ACC+PPG/ACC` cliff = `91.9× / 122.6× / 199.3× / 314.5× / 468.0×`.
-- **Additive vs. DAG (`192` masks, proxy utility)**: Kendall-τ = `0.76853` (`1 − τ = 0.23147` disagreement, `p=1.98e-56`), **`28/45` (`62.22%`)** additive-optimal masks dominated under DAG.
-- **MC ±50% Sensitivity (`500` draws)**: `mean_tau=1.0000`, `p5_tau=1.0000`, **exact rank survival = `100.0%`**.
-
-## Deviations & Tests
-- Phase 2: `n_mixed_epochs=232` (1 interior `Missing` excluded); HMM `prior_power` inner-tuned.
-- Unit tests: `pytest tests/test_causality.py` → `3 passed`; `pytest tests/test_energy_dag.py` → `7 passed in 0.15s`.
-
-## Key Artifacts
-- **Phase 3A Code/Docs**: `src/utils/progress.py`, `src/energy/{dag,mcu_constraints,sensitivity}.py`, `configs/{energy.yaml,mcu_profiles/{nrf52840,apollo4}.yaml}`, `docs/{energy_model,theory_propositions}.md`, `tests/test_energy_dag.py`
-- **Phase 3A Outputs (`OUTPUT_DIR/energy/`)**: `energy_summary.json`, `energy_anatomy_canonical.csv`, `led_power_sweep.csv`, `mc_sensitivity_pareto_survival.csv`
-- **Phase 2 Caches (`DATA_DIR/features/`)**: `dreamt_causal_features.parquet` (`39.76 MB`), `dreamt_noncausal_features.parquet` (`39.64 MB`)
-- **Phase 2 Summaries (`OUTPUT_DIR/`)**: `features/extraction_{timing,summary}.json`, `baselines/{baseline_summary,sanity_checks,oof_predictions}_*.*`
+## Key Artifacts & Tests
+- **Code**: `configs/search.yaml`, `src/search/{operators,mofs}.py`, `run_{nsga2,moead,mofs_comparators}.py`, `main.py`, `tests/test_search_operators.py` (`6 passed in 0.09s`)
+- **Summaries (`OUTPUT_DIR/search/`)**: `mofs_summary_{nsga2,moead,random_single_obj_nsga2_no_night_nsga2_additive_nsga2_no_mod_mut}.json`, `live_progress.json`
+- **Archives (`DATA_DIR/search/`)**: `mofs_archive_{nsga2,moead,random_single_obj_nsga2_no_night_nsga2_additive_nsga2_no_mod_mut}.parquet` (`544 KB` total)

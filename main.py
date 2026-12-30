@@ -213,6 +213,35 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         return 0
 
+    if args.stage == "optimize":
+        import json
+
+        from src.search.mofs import run_mofs_stage
+
+        summary = run_mofs_stage(
+            config_path=config_path,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            methods=tuple(cfg.get("methods", ["nsga2"])),
+            smoke_test=args.smoke_test,
+        )
+        print("=== optimize Summary ===")
+        print(
+            json.dumps(
+                {
+                    "methods": summary["methods"],
+                    "budget": summary["budget"],
+                    "method_summaries": summary["method_summaries"],
+                    "mc_sensitivity_empirical_archive": summary["mc_sensitivity_empirical_archive"],
+                    "summary_json": summary.get("summary_json"),
+                    "runtime_sec": summary["runtime_sec"],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "
         "Proceed to the corresponding phase module."

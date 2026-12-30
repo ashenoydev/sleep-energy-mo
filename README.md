@@ -7,7 +7,8 @@
 - **Phase 1 (`verify_data` — Phase-Aligned DREAMT v2.2.0 Audit, Label Maps & Nested CV Splits)**: Complete (tagged `phase1`, commit `f250474`).
 - **Phase 2 (`features` — Strictly Causal Multi-Scale Extraction, Metrics, Tuned HMM & Leak-Free Baselines)**: Complete (tagged `phase2`, commit `64dd660`).
 - **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (pending commit).
-- Evolutionary Pareto optimization (Phase 3B), adaptive cascades (Phase 4), hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (pending commit).
+- Adaptive cascades (Phase 4), hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -23,6 +24,9 @@ See [GEMINI.md](GEMINI.md) and [docs/PHASE_STATE.md](docs/PHASE_STATE.md). Key i
 SleepEnergyMO/
 ├── main.py                      # Pipeline CLI (--stage, --config, --smoke-test, --non-causal-ablation)
 ├── run_baselines.py             # Phase 2 nested CV baseline & sanity-check runner
+├── run_nsga2.py                 # Phase 3B Modality-Aware NSGA-II & benchmark wrapper
+├── run_moead.py                 # Phase 3B MOEA/D comparator wrapper
+├── run_mofs_comparators.py      # Phase 3B Random, Single-Obj, A8a–A8c & MO-GWO wrapper
 ├── configs/
 │   ├── data.yaml                # DREAMT v2.2.0 / MESA config & subject-grouped splits
 │   ├── splits/
@@ -38,7 +42,7 @@ SleepEnergyMO/
 │   ├── features/                # registry.py, extract_dreamt.py (Phase 2)
 │   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (Phase 3A)
 │   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
-│   ├── search/                  # (Planned) Multi-objective feature selection
+│   ├── search/                  # operators.py, mofs.py (Phase 3B)
 │   ├── cascade/                 # (Planned) Adaptive sensing cascade
 │   └── eval/                    # metrics.py (Phase 2); C export & reporting planned
 ├── scripts/
@@ -50,7 +54,8 @@ SleepEnergyMO/
 │   ├── test_alignment.py            # Phase 1 alignment, P-strip, label-map & signal-health tests
 │   ├── test_leakage.py              # Phase 1 nested CV zero-leakage & determinism tests
 │   ├── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
-│   └── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
+│   ├── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
+│   └── test_search_operators.py     # Phase 3B mutation, repair, seeding, LRU cache & HV tests
 ├── docs/                        # PHASE_STATE.md, lab_notes.md, and scaffold documentation
 ├── dgx_bundle/                  # Offload bundle staging
 └── artifact/                    # Manuscript/thesis artifact outputs
@@ -261,6 +266,74 @@ python3 -u main.py --stage energy --config configs/energy.yaml --smoke-test
 
 # Full Phase 3A run (500 MC draws, 192 comparison masks, LED sweep; inside tmux with activate_ai)
 python3 -u main.py --stage energy --config configs/energy.yaml
+```
+
+## Phase 3B: Resumable, Leak-Free Tri-Objective MOFS Engine (`optimize`)
+Phase 3B implements the nested tri-objective evolutionary feature selection engine over the **80,189 phase-aligned DREAMT epochs** (`77` causal features, natural-prior LightGBM matching Phase 2's winning calibration/HMM pipeline), fixing the earlier SAQC prototype bottleneck where NSGA-II stalled at the optical PPG activation cliff.
+
+### Key Modules & Design
+- [`configs/search.yaml`](configs/search.yaml): Default search budget `pop=48, gen=35, seeds=3, outer_folds=5` (`25,920` logical evals per EA method), `8×2` parallel layout (`joblib_workers=8 × lgbm_n_jobs=2 = 16` threads max), multi-fidelity `search_lgbm` (`n_estimators=60, learning_rate=0.08, max_bin=63, force_col_wise=True, subsample=0.8, subsample_freq=1, min_child_samples=40`), full `final_lgbm` (`n_estimators=200, learning_rate=0.05, max_bin=255`), single-objective budgets `[5%, 25%, 50%, 75%]`, pre-registered selection tolerances (`Δκ₄ <= 0.02`, `Δf2 <= +0.05` vs. Full Set), and 500-draw independent per-component MC sensitivity config.
+- [`src/search/operators.py`](src/search/operators.py):
+  - **Modality Group-Block Mutation (`p_mod=0.10`)**: Atomically toggles an entire sensor group (`ACC`, `PPG`, `EDA`, `TEMP`, `CROSS`, `TIME`) or shared DSP node on/off in one move, paired with `1/d` bit-flip mutation and `0.90` uniform crossover.
+  - **Cost-Aware Seeded Population**: Initializes with canonical tiers (`acc_only`, `non_optical`, `acc_plus_ppg`, `ppg_only`, `full_set`) plus stratified sparse non-optical and uniform random masks.
+  - **Repair, Deb Constraints & Metrics**: Enforces `sum(x) >= 1` and `CROSS` sensor consistency; Deb constraint-domination against `nRF52840` primary (also logs `Apollo4`); exact 2D/3D Hypervolume, IGD, Schott spread, Jaccard stability; bounded `LRUFitnessCache`.
+- [`src/search/mofs.py`](src/search/mofs.py):
+  - Strictly nested inside each outer training fold (inner 3-fold subject-grouped CV from `dreamt_cv_splits.json`), minimizing `f1 = 1 - κ₄`, `f2` (composite normalized night error scaled by outer-train mean-predictor MAE), and `f3 = E(x)/E(1)`.
+  - **Cross-Method Shared Cache**: Keyed strictly by `(outer_fold, bitmask_sha1)` (`cache_F{fold}_shared.json`) storing `(f1, f2, k4, macro_f1, f3_dag, f3_additive, ...)` so `nsga2`, `moead`, `nsga2_additive`, `nsga2_no_night`, and `nsga2_no_mod_mut` reuse identical inner-CV fits without leakage while logging both `within_method_cache_hit_pct` and `cross_method_cache_hit_pct`.
+  - **Live `tmux` Progress & Resumability**: Calls `enable_live_console()`, sets LightGBM `verbose=-1`, emits flushed per-generation and 15 s batch heartbeats via `joblib.Parallel(..., return_as="generator_unordered")`, atomically updates `OUTPUT_DIR/search/live_progress.json`, and checkpoints every generation to `DATA_DIR/search_checkpoints/`.
+  - **Pre-Registered Selection (Zero Test Peeking)**: Picks the lowest-`f3` feasible Pareto point within `κ₄ >= κ₄_full − 0.02` and `f2 <= f2_full + 0.05` (knee fallback if none qualify), retrains `final_lgbm` on the full outer training fold, fits inner-fold temperature scaling + causal HMM (`prior_power` tuned), and evaluates **once** on the outer test fold.
+  - **Independent Per-Component MC Sensitivity (`500` draws, `±50%`)**: Independently perturbs every sensor AFE, PPG LED drive, all 13 DSP nodes, and MCU constants across the empirical Pareto archive, reporting `overall_flip_pct` and `within_tier_flip_pct` separately from the 3 canonical tiers.
+- Thin CLI wrappers: [`run_nsga2.py`](run_nsga2.py) (with `--benchmark-single-fit`), [`run_moead.py`](run_moead.py), and [`run_mofs_comparators.py`](run_mofs_comparators.py) (supports `--include-mogwo`).
+
+### Multi-Fidelity & Parallel Layout Benchmark (Fold 0, 16 Masks, `≤16` Threads)
+- **Layout sweep (`search_lgbm`, `n_est=60`)**: `16×1 = 13.59 s (0.849 s/eval)` | `12×1 = 11.68 s (0.730 s/eval)` | **`8×2 = 11.40 s (0.713 s/eval)`** (`2.30×` faster than `n_est=120` at `1.643 s/eval`).
+- **10-mask rank fidelity (`n_est=60/max_bin=63` vs. full `n_est=120/max_bin=255`)**: **Spearman `r(f1) = 0.9758`**, **Spearman `r(f2) = 0.9394`** (both exceed `0.90` target).
+
+### Verified Phase 3B Full 5-Fold Results (`pop=48, gen=35, seeds=3`, Total Runtime: `23.05 h` / `82,980 s`)
+- **Stage Runtimes**: `nsga2 = 4.43 h (15,945 s)` | `moead = 4.24 h (15,254 s)` | `comparators = 14.38 h (51,782 s)`.
+- **Unified Global Nadir Reference** (all 7 methods): `ref_pt = (1.0, 1.5, 1.05)`, `ref_front_sz = 277`, `ref_hv = 0.19634` (`ref_hv_norm = 0.12466`).
+- **Archive & Optical Cliff Crossing**: `4,398` rows (`4,282` unique masks); `f3` span **`0.00294–0.99997`** (`0.2406–81.8997 mJ/ep`); **`49.2%`** non-optical (`f3 <= 0.06`), **`39.5%`** ACC-like (`f3 <= 0.01`).
+- **Feasibility & Fallbacks**: **`0 / 15` knee fallbacks**; **`15 / 15` `nRF52840` PASS** and **`15 / 15` `Apollo4` PASS** across all EA methods.
+
+| Method | Evals / Uniq | Hit% (In/X) | HV / `hv_norm` | IGD | Jaccard | Sel `k` / `f3` (`mJ/ep`) | Test PE κ₄ / MF1 / `f2` / TST | Test HMM κ₄ / `f2` / TST |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| **`nsga2`** (proposed) | 25920 / 24591 | `4.9 / 5.1%` | `0.16650 / 0.10571` | **`0.03579`** | `0.2245` | **`10.3 / 0.0682` (`5.59`)** | `0.2820 / 0.3550 / 1.0269 / 47.49m` | `0.2605 / 1.0067 / 48.73m` |
+| **`moead`** | 25920 / 20658 | `20.3 / 20.3%` | **`0.16721 / 0.10616`** | `0.04002` | **`0.2699`** | `18.0 / 0.0687` (`5.63`) | **`0.2874 / 0.3636 / 1.0240 / 47.54m`** | `0.2626 / 1.0201 / 49.61m` |
+| **`nsga2_no_mod_mut`** (A8c) | 25920 / 23745 | `5.3 / 8.4%` | `0.16548 / 0.10507` | `0.03464` | `0.2281` | `10.1 / 0.1313` (`10.75`) | `0.2814 / 0.3535 / 1.0182 / 48.01m` | `0.2587 / 1.0049 / 49.19m` |
+| **`nsga2_additive`** (A8b) | 25920 / 23501 | `4.9 / 9.3%` | `0.16465 / 0.10454` | `0.03570` | `0.2031` | `11.1 / 0.2073` (`16.98`) | `0.2841 / 0.3628 / 1.0266 / 47.65m` | `0.2651 / 1.0242 / 49.99m` |
+| **`nsga2_no_night`** (A8a) | 25920 / 23343 | `5.4 / 9.9%` | `0.15519 / 0.09853` | `0.05064` | `0.2303` | `10.9 / 0.1941` (`15.90`) | `0.2841 / 0.3624 / 1.0304 / 47.80m` | `0.2689 / 1.0214 / 48.55m` |
+| **`random`** (matched) | 8239 / 8155 | `1.0 / 1.0%` | `0.15742 / 0.09995` | `0.04973` | — | — | — | — |
+| `mrmr` / `l1` / `greedy` (×4) | 60 rows | — | `0.12993 / 0.08250` | `0.25847` | — | stuck `k=43/52, f3<=0.0534` | — | — |
+
+### Key Empirical Findings
+- **Beats Matched-Budget Random Search**: `nsga2` (`+0.00908` HV, `−28%` IGD) and `moead` (`+0.00979` HV, `−20%` IGD) both clearly outperform `random`, resolving the SAQC bottleneck.
+- **Proposition 1 (`nsga2` vs. A8c `p_mod=0.0`)**: Modality group-block mutation yields `+0.00102` HV, **`1.92×` lower selected energy** (`5.59` vs. `10.75 mJ/ep`), and `+0.0006` PE κ₄.
+- **Shared DAG vs. Additive (A8b)**: Ignoring shared costs selects **`3.04×` higher energy** (`16.98` vs. `5.59 mJ/ep`).
+- **Night Objective (A8a)**: Removing `f2` drops HV by **`−0.01131`** (`+41%` worse IGD) and selects **`2.84×` higher energy** (`15.90` vs. `5.59 mJ/ep`).
+- **Single-Objective Baselines**: Under `[5%, 25%, 50%, 75%]` DAG budgets, all three (`mrmr`, `l1_elasticnet`, `greedy_mi_deltae`) stall at the non-optical ceiling (`k=43, f3=0.0071` and `k=52, f3=0.0534`) because adding PPG crosses the `+0.947` optical cliff.
+- **Natural vs. Balanced Priors (Inner Folds 0–4)**: `full_set` `f2 = 1.0120` (nat) vs. `1.1474` (bal, `+0.1354`); `nsga2_selected` `f2 = 1.0147` (nat) vs. `1.4294` (bal, **`+0.4148`**, κ₄ `0.2893` vs. `0.2357`).
+- **Independent Per-Component `±50%` MC Sensitivity (`500` draws)**:
+  - Canonical tiers: `tau = 1.000`, `100.0%` exact rank survival.
+  - Empirical Pareto archives: `nsga2` (`923` masks, `425,503` pairs) **`tau = 0.9969`**, overall flip `0.15%`, within-tier `0.58%` | `moead` (`763` masks, `290,703` pairs) `tau = 0.9916`, flip `0.42%`, within-tier `2.01%` | `comparators` (`2,608` masks, `3.40M` pairs) `tau = 0.9977`, flip `0.12%`, within-tier `0.57%`.
+- **Outputs**:
+  - Compact summaries (`OUTPUT_DIR/search/`): `mofs_summary_{nsga2,moead,random_single_obj_nsga2_no_night_nsga2_additive_nsga2_no_mod_mut}.json`, `live_progress.json`.
+  - Heavy archives (`DATA_DIR/search/`): `mofs_archive_{nsga2,moead,random_single_obj_nsga2_no_night_nsga2_additive_nsga2_no_mod_mut}.parquet` (`544 KB` total).
+
+### Running Phase 3B & Tests
+```bash
+# Unit tests: modality block mutation, p_mod=0, repair, seeding, LRU cache, Deb domination, exact 3D HV (6 passed in 0.09s)
+pytest tests/test_search_operators.py -v
+
+# Single-fit layout & rank-fidelity benchmark
+python3 -u run_nsga2.py --config configs/search.yaml --benchmark-single-fit
+
+# Smoke test (<60s, isolated smoke_test/ subfolder)
+python3 -u run_nsga2.py --config configs/search.yaml --smoke-test --pop 8 --gen 3 --seeds 1 --folds 1
+
+# Full 5-fold runs (inside tmux with activate_ai; shared cache auto-reuses across methods)
+python3 -u run_nsga2.py --config configs/search.yaml
+python3 -u run_moead.py --config configs/search.yaml
+python3 -u run_mofs_comparators.py --config configs/search.yaml --methods random single_obj nsga2_no_night nsga2_additive nsga2_no_mod_mut
 ```
 
 ## CLI Stages

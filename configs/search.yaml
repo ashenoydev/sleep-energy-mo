@@ -1,13 +1,90 @@
+# SleepEnergyMO Phase 3B — Resumable, Leak-Free Tri-Objective MOFS Configuration
 seed: 42
-max_workers: 16
-algorithm: NSGA-II
-population_size: 80
-n_generations: 100
-objectives:
-  - maximize_macro_f1
-  - minimize_epoch_energy_uj
-  - minimize_sensor_active_fraction
-constraints:
-  zero_leakage_subject_grouped: true
-  smoke_test_population: 8
-  smoke_test_generations: 2
+scheme: primary_4class
+epoch_sec: 30
+
+# Parallelism cap: joblib_workers * lgbm_n_jobs <= 16 (hard workspace cap)
+# Validated via --benchmark-single-fit comparing 16x1, 12x1, 8x2
+parallel:
+  joblib_workers: 8
+  lgbm_n_jobs: 2
+
+# Multi-fidelity inner-CV LightGBM for fast search evaluation
+search_lgbm:
+  n_estimators: 60
+  learning_rate: 0.08
+  num_leaves: 31
+  max_bin: 63
+  force_col_wise: true
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  min_child_samples: 40
+  class_weight: null
+
+# Full LightGBM for final outer-fold retraining, calibration, HMM, and test evaluation
+final_lgbm:
+  n_estimators: 200
+  learning_rate: 0.05
+  num_leaves: 31
+  max_bin: 255
+  subsample_for_bin: 50000
+  subsample: 0.8
+  colsample_bytree: 0.8
+  class_weight: null
+
+evaluator:
+  smoke_n_estimators: 30
+  final_smoke_n_estimators: 40
+  cache_max_size: 50000
+  heartbeat_every_sec: 15.0
+
+# Search budget — default (48, 35, 3); easily adjustable to (40, 30, 3) without code edits
+search:
+  population_size: 48
+  n_generations: 35
+  n_seeds: 3
+  n_outer_folds: 5
+  crossover_prob: 0.90
+  modality_mut_prob: 0.10
+  bitflip_prob: null
+  checkpoint_every_gen: 1
+
+# Pre-registered inner-fold operating-point selection rule (zero test peeking)
+selection:
+  kappa_tol_vs_full: 0.02
+  f2_tol_vs_full: 0.05
+  fallback: knee
+
+# Single-objective comparator energy budgets (fraction of full-set DAG energy)
+single_obj_budgets:
+  - 0.05
+  - 0.25
+  - 0.50
+  - 0.75
+
+# MOEA/D settings
+moead:
+  n_neighbors: 12
+  decomposition: tchebycheff
+
+# Optional Binary MO-GWO settings (--include-mogwo)
+mogwo:
+  archive_max_size: 80
+
+# Independent per-component Monte Carlo sensitivity over empirical Pareto archive
+mc_sensitivity:
+  n_draws: 500
+  perturb_frac: 0.50
+
+# Energy DAG and MCU profiles
+energy_config: configs/energy.yaml
+primary_mcu_profile: configs/mcu_profiles/nrf52840.yaml
+comparison_mcu_profile: configs/mcu_profiles/apollo4.yaml
+
+# Smoke-test defaults
+smoke_test:
+  population_size: 8
+  n_generations: 3
+  n_seeds: 1
+  n_outer_folds: 1
