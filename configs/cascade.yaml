@@ -1,15 +1,106 @@
+# SleepEnergyMO Phase 4A — Strictly Causal 3-Tier Adaptive Sensing Cascade
+# All datasheet constants are inherited from configs/energy.yaml (ASSUMPTION);
+# measured board power is PENDING. All cascade savings are:
+#   "COUNTERFACTUAL ANALYTICAL ESTIMATES (RETROSPECTIVE RECORDING)"
+
 seed: 42
 max_workers: 16
-cascade:
-  stages:
-    - name: tier0_acc_only
-      sensors: [acc_xyz]
-    - name: tier1_acc_temp_eda
-      sensors: [acc_xyz, temp, eda]
-    - name: tier2_full_with_ppg
-      sensors: [acc_xyz, temp, eda, ppg_bvp]
-  calibration:
-    method: temperature_scaling  # fitted on training subjects only
-  threshold_fitting:
-    split: train_subjects_only
-    target_metric: expected_energy_vs_macro_f1
+scheme: primary_4class
+epoch_sec: 30.0
+night_hours: 8.0
+energy_config: configs/energy.yaml
+splits_path: null  # defaults to OUTPUT_DIR/splits/dreamt_cv_splits.json
+causal_features_path: null  # defaults to DATA_DIR/features/dreamt_causal_features.parquet
+noncausal_features_path: null  # defaults to DATA_DIR/features/dreamt_noncausal_features.parquet
+nsga2_archive_path: null  # defaults to DATA_DIR/search/mofs_archive_nsga2.parquet
+moead_archive_path: null  # defaults to DATA_DIR/search/mofs_archive_moead.parquet
+
+estimate_stamp: "ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER"
+counterfactual_stamp: "COUNTERFACTUAL ANALYTICAL ESTIMATES (RETROSPECTIVE RECORDING)"
+
+# Phase 2 / 3B verified outer-test static anchors for matched-energy interpolation
+static_outer_anchors:
+  non_optical_a3:
+    name: A3_nonoptical
+    energy_mj_per_epoch: 4.3747
+    kappa_4: 0.2717
+  nsga2_selected:
+    name: nsga2_static_sel
+    energy_mj_per_epoch: 5.59
+    kappa_4: 0.2820
+  moead_selected:
+    name: moead_static_sel
+    energy_mj_per_epoch: 5.63
+    kappa_4: 0.2874
+  full_set_a4:
+    name: A4_lgbm_natural_cal
+    energy_mj_per_epoch: 81.9017
+    kappa_4: 0.3181
+
+tier_selection:
+  # Tier 2 guarantees z_ppg == 1; fallback to Full Set unless archive optical mask is within tol
+  tier2_full_set_tol_kappa: 0.005
+  # Compare archive best feasible mask against canonical tier mask on inner CV
+  use_phase3b_archive: true
+
+model:
+  n_estimators: 200
+  smoke_n_estimators: 60
+  learning_rate: 0.05
+  num_leaves: 31
+  subsample: 0.8
+  colsample_bytree: 0.8
+  subsample_for_bin: 50000
+  max_bin: 255
+  smoke_max_bin: 63
+  n_jobs_per_fit: 8
+
+calibration:
+  candidates:
+    - temperature_scaling
+    - isotonic_regression
+    - vector_scaling
+  n_bins_ece: 10
+
+hmm:
+  # Fix sparse-mask over-smoothing: transition_weight=0.0 is exact per-epoch fallback
+  transition_weight_grid: [0.0, 0.25, 0.50, 1.0]
+  prior_power_grid: [0.0, 0.15, 0.30, 0.50]
+  f2_tol: 0.01
+
+gate:
+  # Causal EMA smoothing factor on normalized Shannon entropy
+  ema_lambda_grid: [0.3, 0.5, 0.8, 1.0]
+  # Minimum dwell epochs (hysteresis)
+  dwell_epochs_grid: [2, 5, 10]
+  # Inner-fold quantile grid for Schmitt-trigger thresholds [tau_down < tau_up]
+  quantile_grid: [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90]
+  smoke_quantile_grid: [0.35, 0.55, 0.75]
+  smoke_ema_lambda_grid: [0.5, 1.0]
+  smoke_dwell_epochs_grid: [2, 5]
+  # Optical PPG warm-up penalty on every cold transition into Tier 2 (0->2 or 1->2)
+  ppg_warmup_sec: 15.0
+  # Motion SQI pre-gate and active PPG SQI fallback
+  use_motion_sqi_pregate: true
+  use_ppg_sqi_fallback: true
+  # Battery overhead floor sensitivity (ASSUMPTION: BLE/PMIC/RTC/logging)
+  platform_overhead_uw: [0.0, 50.0, 100.0]
+
+policies:
+  # Target operating point constraint: minimize energy subject to inner-fold k4 >= full - margin
+  non_inferiority_margin: 0.02
+  # Number of seeds for A10b random escalation baseline
+  random_seeds: 5
+  # Number of fixed night blocks for A10c schedule
+  night_blocks: 6
+  # Progress heartbeat interval (seconds)
+  heartbeat_every_sec: 10.0
+
+voi:
+  # Inner-fold regressor predicting E[H_{t+1} | k', o_t]
+  n_estimators: 80
+  smoke_n_estimators: 30
+  learning_rate: 0.05
+  num_leaves: 15
+  utility_quantile_grid: [0.10, 0.25, 0.40, 0.55, 0.70, 0.85]
+  smoke_utility_quantile_grid: [0.25, 0.55, 0.85]

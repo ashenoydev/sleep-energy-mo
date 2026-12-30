@@ -242,6 +242,35 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.stage == "cascade":
+        import json
+
+        from src.cascade.simulate import run_cascade_stage
+
+        summary = run_cascade_stage(
+            cfg,
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            smoke_test=args.smoke_test,
+            folds_limit=1 if args.smoke_test else None,
+        )
+        print("=== cascade Summary ===")
+        print(
+            json.dumps(
+                {
+                    "n_folds_evaluated": summary["n_folds_evaluated"],
+                    "runtime_sec": summary["runtime_sec"],
+                    "policy_summary_oof": summary["policy_summary_oof"],
+                    "a12_noncausal_reference": summary["a12_noncausal_reference"],
+                    "summary_json": str(out_dir / "cascade" / "cascade_summary.json"),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "
         "Proceed to the corresponding phase module."
