@@ -302,6 +302,41 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.stage == "dl_local":
+        import json
+
+        from src.models.dl_feature_seq import run_dl_local_stage
+        from src.utils.progress import enable_live_console
+
+        enable_live_console()
+        summary = run_dl_local_stage(
+            cfg,
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            smoke_test=args.smoke_test,
+            limit_subjects=args.subjects,
+            epochs=int(cfg.get("epochs", 1 if args.smoke_test else 60)),
+            folds_limit=1 if args.smoke_test else None,
+        )
+        print("=== dl_local Summary ===")
+        print(
+            json.dumps(
+                {
+                    "device": summary["device"],
+                    "amp_dtype": summary["amp_dtype"],
+                    "folds_evaluated": summary["folds_evaluated"],
+                    "peak_vram_mb": summary["peak_vram_mb"],
+                    "runtime_sec": summary["runtime_sec"],
+                    "oof_preds_path": summary["oof_preds_path"],
+                    "summary_json": str(out_dir / "dl_baselines" / "dl_local_summary.json"),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "
         "Proceed to the corresponding phase module."
