@@ -9,7 +9,8 @@
 - **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (commit `c141be9`).
 - **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (commit `f466698`).
 - **Phase 4A (`cascade` — Strictly Causal 3-Tier Adaptive Sensing Cascade & A10–A12 Ablations)**: Complete (tagged `phase4a`, commit `1f4d131`).
-- C-export/MCU benchmarking (Phase 4B), DL baselines, hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 4B (Diagnostics, Robustness Audits, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
+- DL baselines, Nordic PPK2 hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -259,6 +260,33 @@ Phase 3A replaces naive per-feature additive costing with an exact hierarchical 
 - **Monte Carlo `±50%` Sensitivity (`500` draws)**: `mean_tau = 1.0000`, `p5_tau = 1.0000`, **exact Pareto/energy rank survival = `100.0%`**.
 - **Outputs (`OUTPUT_DIR/energy/`)**: `energy_summary.json`, `energy_anatomy_canonical.csv`, `led_power_sweep.csv`, `mc_sensitivity_pareto_survival.csv`.
 
+### Sensor Front-Ends & Shared DSP Nodes (`configs/energy.yaml`, All `ASSUMPTION` Until PDF/PPK2 Check)
+| Sensor Front-End | Part Class | Sampling Rate | Supply (`V`) | Active Current / Power | Active Energy (`mJ/30s ep`) |
+|---|---|---:|---:|---:|---:|
+| **`ACC`** | ADXL362-class | `64.0 Hz` | `2.0 V` | `1.8 µA` (`0.0036 mW`) | `0.1080` |
+| **`TEMP`** | TMP117-class | `1.0 Hz` | `1.8 V` | `3.5 µA` (`0.0063 mW`) | `0.1890` |
+| **`EDA`** | AD5940-class | `4.0 Hz` | `2.8 V` | `45.0 µA` (`0.1260 mW`) | `3.7800` |
+| **`PPG` (AFE)** | MAX86141/MAX30101-class | `64.0 Hz` | `1.8 V` | `0.60 mA` (`1.0800 mW`) | `32.4000` |
+| **`PPG` (LED)** | Optical emitter drive | `64.0 Hz` | — | `1.50 mW` default (`0.1–5.0 mW` swept) | `45.0000` |
+
+**13 Shared DSP Nodes (`ops/ep`, `sram_bytes`)**:
+`acc_basic` (`28,000` / `2,048 B`), `acc_spectral` (`96,000` / `8,192 B`), `acc_context` (`4,500` / `2,048 B`), `ppg_filter_sos` (`58,000` / `1,024 B`), `ppg_sqi_peaks` (`82,000` / `4,096 B`), `ppg_hrv_buf5m` (`260,000` / `8,192 B`, top Phase 2 CPU node), `ppg_context` (`3,800` / `1,536 B`), `eda_filter_sos` (`34,000` / `1,024 B`), `eda_context` (`2,200` / `1,024 B`), `temp_basic` (`8,500` / `512 B`), `temp_context` (`2,800` / `1,024 B`), `cross_acc_bvp` (`19,000` / `1,024 B`), `causal_scaling` (`12,000` / `2,048 B`).
+
+**MCU Resource Budgets (`src/energy/mcu_constraints.py`, Analytical Estimates)**:
+| Canonical Mask | `k` | `nRF52840` SRAM / Flash / Latency | `Apollo4` SRAM / Flash / Latency | Status |
+|---|---:|---|---|---|
+| `empty` | 0 | `64.00 KB` / `256.00 KB` / `0.00 ms` | `96.00 KB` / `320.00 KB` / `0.00 ms` | `PASS / PASS` |
+| `acc_only` | 33 | `104.77 KB` / `355.22 KB` / `4.34 ms` | `144.77 KB` / `419.22 KB` / `2.90 ms` | `PASS / PASS` |
+| `acc_plus_ppg` | 60 | `142.52 KB` / `355.22 KB` / `17.17 ms` | `182.52 KB` / `419.22 KB` / `11.45 ms` | `PASS / PASS` |
+| `full_set` | 77 | `148.39 KB` / `355.22 KB` / `18.67 ms` | `188.39 KB` / `419.22 KB` / `12.45 ms` | `PASS / PASS` |
+
+**Additive vs. Shared-Cost DAG Distortion (`192` Masks)**:
+- Kendall-τ = **`0.76853`** (`p = 1.98e-56`), Spearman-ρ = **`0.91345`**, rank disagreement `1 − τ = 0.23147`.
+- `Add/DAG` energy ratio: min = `0.0430`, median = `0.5914`, max = `1.0000`.
+- **`28 / 45` (`62.22%`)** of additive-optimal Pareto masks are strictly dominated under the true shared-cost DAG (`32` true DAG Pareto masks).
+
+> See [docs/datasheet_provenance_audit.md](docs/datasheet_provenance_audit.md) for the exact separation between datasheet-class device parameters, modeling `ASSUMPTION` constants, and `PENDING` hardware measurements.
+
 ### Running Phase 3A & Tests
 ```bash
 # Unit tests: E(0)=E_idle, monotonicity, strict submodularity, zero double-counting, 77-feat coverage, MCU checks (7 passed in 0.15s)
@@ -397,5 +425,6 @@ python3 main.py --stage verify_data --config configs/data.yaml --smoke-test --su
 ```
 
 ## Notes
-- `arm-none-eabi-gcc` is not yet installed on the lab PC (needed in later C-export/MCU phases).
+- `arm-none-eabi-gcc` and `arm-none-eabi-size` are installed and verified (Phase 4B `c_export`: lossless `soa_fp32` = `814,896 B`, quantized `soa_int16` = `532,736 B` vs. naive FP64 `4,369,304 B`, **`8.20×` smaller**, `0 B` SRAM, fits nRF52840 & Apollo4 Flash).
+- Nordic PPK2 hardware power traces remain **`PENDING`** (`scripts/import_ppk2.py` checks `DATA_DIR/hw_traces/`).
 - See [docs/lab_notes.md](docs/lab_notes.md) for Syncthing, `.env`, `.venv`, and Chrome Remote Desktop notes.
