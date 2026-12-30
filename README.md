@@ -9,7 +9,7 @@
 - **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (commit `c141be9`).
 - **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (commit `f466698`).
 - **Phase 4A (`cascade` — Strictly Causal 3-Tier Adaptive Sensing Cascade & A10–A12 Ablations)**: Complete (tagged `phase4a`, commit `1f4d131`).
-- **Phase 4B (Diagnostics, Robustness Audits, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
+- **Phase 4B (Diagnostics, Robustness, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
 - DL baselines, Nordic PPK2 hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
@@ -43,14 +43,15 @@ SleepEnergyMO/
 │   ├── utils/                   # paths.py, io_atomic.py, seeding.py, logging_utils.py, progress.py
 │   ├── audit/                   # label_maps.py, dreamt_audit.py, make_splits.py (Phase 1)
 │   ├── features/                # registry.py, extract_dreamt.py (Phase 2)
-│   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (Phase 3A)
+│   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (3A), c_export.py (4B)
 │   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
 │   ├── search/                  # operators.py, mofs.py (Phase 3B)
-│   ├── cascade/                 # tiers.py, gate.py, simulate.py (Phase 4A)
-│   └── eval/                    # metrics.py (Phase 2); C export & reporting planned
+│   ├── cascade/                 # tiers.py, gate.py, simulate.py (4A), audits_and_robustness.py (4B)
+│   └── eval/                    # metrics.py (Phase 2); reporting planned
 ├── scripts/
 │   ├── setup_workspace.py       # Creates workspace subfolders and .stignore files
-│   └── check_system.sh          # Checks GPU persistence, sleep targets, disk, ARM GCC, .venv
+│   ├── check_system.sh          # Checks GPU persistence, sleep targets, disk, ARM GCC, .venv
+│   └── import_ppk2.py           # Stub importer for future Nordic PPK2 power traces (PENDING)
 ├── tests/
 │   ├── fixtures/synthetic_sleep.py  # Deterministic DREAMT (64 Hz, phase-offset) & MESA fixtures
 │   ├── test_env_and_atomic_io.py    # Phase 0 verification tests
@@ -59,8 +60,9 @@ SleepEnergyMO/
 │   ├── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
 │   ├── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
 │   ├── test_search_operators.py     # Phase 3B mutation, repair, seeding, LRU cache & HV tests
-│   └── test_cascade_causality.py    # Phase 4A strict causality, buffer-fill, warm-up, dwell & SQI tests
-├── docs/                        # PHASE_STATE.md, lab_notes.md, and scaffold documentation
+│   ├── test_cascade_causality.py    # Phase 4A strict causality, buffer-fill, warm-up, dwell & SQI tests
+│   └── test_c_export.py             # Phase 4B naive FP64, soa_fp32, soa_int16, NaN & C99 tests
+├── docs/                        # PHASE_STATE.md, datasheet_provenance_audit.md, lab_notes.md
 ├── dgx_bundle/                  # Offload bundle staging
 └── artifact/                    # Manuscript/thesis artifact outputs
 ```
@@ -260,33 +262,6 @@ Phase 3A replaces naive per-feature additive costing with an exact hierarchical 
 - **Monte Carlo `±50%` Sensitivity (`500` draws)**: `mean_tau = 1.0000`, `p5_tau = 1.0000`, **exact Pareto/energy rank survival = `100.0%`**.
 - **Outputs (`OUTPUT_DIR/energy/`)**: `energy_summary.json`, `energy_anatomy_canonical.csv`, `led_power_sweep.csv`, `mc_sensitivity_pareto_survival.csv`.
 
-### Sensor Front-Ends & Shared DSP Nodes (`configs/energy.yaml`, All `ASSUMPTION` Until PDF/PPK2 Check)
-| Sensor Front-End | Part Class | Sampling Rate | Supply (`V`) | Active Current / Power | Active Energy (`mJ/30s ep`) |
-|---|---|---:|---:|---:|---:|
-| **`ACC`** | ADXL362-class | `64.0 Hz` | `2.0 V` | `1.8 µA` (`0.0036 mW`) | `0.1080` |
-| **`TEMP`** | TMP117-class | `1.0 Hz` | `1.8 V` | `3.5 µA` (`0.0063 mW`) | `0.1890` |
-| **`EDA`** | AD5940-class | `4.0 Hz` | `2.8 V` | `45.0 µA` (`0.1260 mW`) | `3.7800` |
-| **`PPG` (AFE)** | MAX86141/MAX30101-class | `64.0 Hz` | `1.8 V` | `0.60 mA` (`1.0800 mW`) | `32.4000` |
-| **`PPG` (LED)** | Optical emitter drive | `64.0 Hz` | — | `1.50 mW` default (`0.1–5.0 mW` swept) | `45.0000` |
-
-**13 Shared DSP Nodes (`ops/ep`, `sram_bytes`)**:
-`acc_basic` (`28,000` / `2,048 B`), `acc_spectral` (`96,000` / `8,192 B`), `acc_context` (`4,500` / `2,048 B`), `ppg_filter_sos` (`58,000` / `1,024 B`), `ppg_sqi_peaks` (`82,000` / `4,096 B`), `ppg_hrv_buf5m` (`260,000` / `8,192 B`, top Phase 2 CPU node), `ppg_context` (`3,800` / `1,536 B`), `eda_filter_sos` (`34,000` / `1,024 B`), `eda_context` (`2,200` / `1,024 B`), `temp_basic` (`8,500` / `512 B`), `temp_context` (`2,800` / `1,024 B`), `cross_acc_bvp` (`19,000` / `1,024 B`), `causal_scaling` (`12,000` / `2,048 B`).
-
-**MCU Resource Budgets (`src/energy/mcu_constraints.py`, Analytical Estimates)**:
-| Canonical Mask | `k` | `nRF52840` SRAM / Flash / Latency | `Apollo4` SRAM / Flash / Latency | Status |
-|---|---:|---|---|---|
-| `empty` | 0 | `64.00 KB` / `256.00 KB` / `0.00 ms` | `96.00 KB` / `320.00 KB` / `0.00 ms` | `PASS / PASS` |
-| `acc_only` | 33 | `104.77 KB` / `355.22 KB` / `4.34 ms` | `144.77 KB` / `419.22 KB` / `2.90 ms` | `PASS / PASS` |
-| `acc_plus_ppg` | 60 | `142.52 KB` / `355.22 KB` / `17.17 ms` | `182.52 KB` / `419.22 KB` / `11.45 ms` | `PASS / PASS` |
-| `full_set` | 77 | `148.39 KB` / `355.22 KB` / `18.67 ms` | `188.39 KB` / `419.22 KB` / `12.45 ms` | `PASS / PASS` |
-
-**Additive vs. Shared-Cost DAG Distortion (`192` Masks)**:
-- Kendall-τ = **`0.76853`** (`p = 1.98e-56`), Spearman-ρ = **`0.91345`**, rank disagreement `1 − τ = 0.23147`.
-- `Add/DAG` energy ratio: min = `0.0430`, median = `0.5914`, max = `1.0000`.
-- **`28 / 45` (`62.22%`)** of additive-optimal Pareto masks are strictly dominated under the true shared-cost DAG (`32` true DAG Pareto masks).
-
-> See [docs/datasheet_provenance_audit.md](docs/datasheet_provenance_audit.md) for the exact separation between datasheet-class device parameters, modeling `ASSUMPTION` constants, and `PENDING` hardware measurements.
-
 ### Running Phase 3A & Tests
 ```bash
 # Unit tests: E(0)=E_idle, monotonicity, strict submodularity, zero double-counting, 77-feat coverage, MCU checks (7 passed in 0.15s)
@@ -417,6 +392,94 @@ python3 -u run_cascade.py --config configs/cascade.yaml --smoke-test --folds 1
 python3 -u run_cascade.py --config configs/cascade.yaml
 ```
 
+## Phase 4B: Reviewer-Grade Diagnostics, Robustness Audits, Provenance & ARM Cortex-M4F SoA C Export (`c_export`)
+Phase 4B reads saved Phase 4A checkpoints (`DATA_DIR/checkpoints/cascade_tiers/`, `15/15`), summary JSON, quantile sweep CSV, and routing traces with **zero retraining of tier classifiers**, adds full datasheet provenance separation and a PPK2 trace stub, and compiles compact pure-C99 Structure-of-Arrays (SoA) models for ARM Cortex-M4F (`nRF52840` / `Apollo4`).
+
+### Key Modules & Docs
+- [`src/cascade/audits_and_robustness.py`](src/cascade/audits_and_robustness.py): Emits live `tmux` progress lines (`enable_live_console()`, `ProgressHeartbeat`, atomic `OUTPUT_DIR/cascade/live_progress_4b.json`) and generates 8 diagnostic artifacts under `OUTPUT_DIR/cascade/`.
+- [`src/energy/c_export.py`](src/energy/c_export.py): Standalone pure-C99 LightGBM exporter from `booster_.dump_model()` (zero extra deps, exact NaN `default_left` / `missing_type` routing) supporting three formats:
+  - `naive_unrolled_fp64` (`-O3` reference baseline): unrolled nested `if/else` FP64 trees.
+  - `soa_fp32` (lossless): flat `static const` SoA arrays in `.rodata` + one shared traversal loop in `.text`, `int8_t`/`int16_t` child indices, `uint8_t feat_flags` (bits `0..6` = `feat_idx`, bit `7` = `default_left`), `float` thresholds & leaves, exact `isnan()`.
+  - `soa_int16` (quantized deployment): per-feature `int16_t` thresholds (`-32768` strictly reserved for `NaN`) and per-tree `int16_t` leaves + `float` scale.
+- [`docs/datasheet_provenance_audit.md`](docs/datasheet_provenance_audit.md): Separates datasheet-class IC parameters (`ADXL362`, `TMP117`, `AD5940`, `MAX86141/MAX30101`, `nRF52840`, `Apollo4`) from true modeling `ASSUMPTION` constants (`eps_op`, `eps_cmp`, battery capacity, `T_warm`, `+50/+100 uW` floors) and `PENDING` hardware measurements.
+- [`scripts/import_ppk2.py`](scripts/import_ppk2.py): Stub importer specifying the Nordic PPK2 CSV schema (`timestamp_ms, current_ua, voltage_v[, marker]`) and reporting `PENDING: no Nordic PPK2 hardware traces in DATA_DIR/hw_traces/`.
+
+### Verified Phase 4B Diagnostics (`OUTPUT_DIR/cascade/`, 100 Subjects / 80,189 Epochs)
+
+#### 1. Calibration Reliability (Pooled OOF, 10-Bin, Pre → Post Temperature Scaling)
+| Tier | ECE (raw → cal) | MCE (raw → cal) | Brier (raw → cal) |
+|---|---:|---:|---:|
+| **T0** (`tier0_acc_only`) | `0.06368 → 0.06022` | `0.17614 → 0.10379` | `0.49068 → 0.48579` |
+| **T1** (`tier1_non_optical`) | `0.07846 → 0.05302` | `0.14666 → 0.10972` | `0.49591 → 0.48828` |
+| **T2** (`tier2_optical`) | `0.06092 → 0.04094` | **`0.28558 → 0.06892`** | `0.46212 → 0.45822` |
+
+#### 2. Stage-Conditioned Routing (`%` Routed to Tier 2 Optical PPG)
+| Policy | Overall `T0 / T1 / T2 %` | Wake | Light (N1+N2) | Deep (N3) | REM | Transition | Steady-State |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`A11b_entropy_cal_sqi`** | `4.81 / 27.75 / 67.44%` | `45.94%` | `72.52%` | `76.29%` | **`86.51%`** | **`69.20%`** | `67.10%` |
+| **`A10c_time_of_night_b6`** | `0.00 / 33.32 / 66.68%` | `63.76%` | `67.57%` | `64.65%` | `69.13%` | `67.68%` | `66.48%` |
+
+#### 3. Cold-Start Buffer-Fill Tax Audit (Why Fixed `A10c` Edged Reactive `A11b` on Pooled κ₄)
+Partitioning Tier-2 epochs into cold-start buffer-fill (`1..10` consecutive PPG epochs where 5-min HRV/SampEn is `NaN`) vs. steady-state (`>10` consecutive epochs):
+| Policy | Warm-ups/night | Warm-up Overhead | Buffer-Fill (`1..10` ep) | Buf Local PE / HMM κ₄ | Steady-State (`>10` ep) | SS Local PE / HMM κ₄ |
+|---|---:|---:|---:|---:|---:|---:|
+| **`A11b_entropy_cal_sqi`** | **`12.36`** | `478.33 mJ/night` (`0.5965 mJ/ep`) | **`21.43%`** of T2 | `0.16912 / 0.17723` | `78.46%` of T2 | `0.18376 / 0.21102` |
+| **`A10c_time_of_night_b6`** | **`1.81`** | `70.05 mJ/night` (`0.0874 mJ/ep`) | **`3.39%`** of T2 | `0.45918 / 0.43739` | `96.62%` of T2 | `0.29729 / 0.29973` |
+
+Reactive switching causes `6.8×` more cold PPG wake-ups per night, leaving `21.4%` of `A11b`'s optical epochs in cold-start buffer-fill (`NaN` rolling HRV/SampEn) and depressing local κ₄.
+
+#### 4. Tier Failure Audit (`A11b` Routed vs. Static Full Cohort)
+| Subset | `%` Routed | Local Acc | Local κ₄ | Top Misclass Pair (count) | SQI Fail Rate |
+|---|---:|---:|---:|---|---:|
+| `A11b` **T0** | `4.81%` | **`0.85877`** | `0.34795` | `Light → Wake` (`434`) | `0.60%` |
+| `A11b` **T1** | `27.75%` | `0.65534` | `0.31066` | `Wake → Light` (`3,258`) | `2.41%` |
+| `A11b` **T2** | `67.44%` | `0.65885` | `0.18089` | `Wake → Light` (`6,481`) | `0.11%` |
+| Static **T0 / T1 / T2** | `100%` | `0.6663 / 0.6627 / 0.6794` | `0.2780 / 0.2730 / 0.3312` | `Wake → Light` (`10,272 / 10,319 / 9,623`) | — |
+
+#### 5. Proposition 2 Empirical Test (`calibration_regret_empirical.json`, 5,000-Rep Bootstrap)
+- **Subject-level (`n=400`)**: Spearman **`r = +0.11882`** (`p = 0.01744`), 95% CI **`[+0.02008, +0.21215]`**.
+- **Grid-level (`n=80`, outer-fold cluster)**: Spearman `r = +0.18831` (`p = 0.09436`), 95% CI `[-0.01351, +0.34532]`.
+- **Mode comparison (mean ECE / regret / energy)**:
+  - **`temperature_scaling`**: **`0.05908 / 0.49759 / 41.67 mJ/ep`** (lowest on all three)
+  - `uncalibrated`: `0.07327 / 0.51078 / 43.76 mJ/ep`
+  - `isotonic_regression`: `0.17998 / 0.53225 / 48.20 mJ/ep`
+  - `vector_scaling`: `0.16759 / 0.55313 / 49.51 mJ/ep`
+
+#### 6. Multi-Modal Robustness Audit (`robustness_audit.json`, 5 Seeds, CVaR-10% κ₄ / MF1 Drop)
+| Perturbation Scenario | `static_tier2` | `A10c_time_of_night_b6` | `A11b_entropy_cal_sqi` |
+|---|---:|---:|---:|
+| PPG block dropout `5%` | `-0.0128 / -0.0094` | `-0.0080 / -0.0060` | `-0.0096 / -0.0117` |
+| PPG block dropout `10%` | `-0.0213 / -0.0158` | `-0.0132 / -0.0098` | `-0.0142 / -0.0199` |
+| PPG block dropout `20%` | `-0.0412 / -0.0278` | `-0.0257 / -0.0175` | **`-0.0233 / -0.0330`** |
+| EDA/TEMP dropout `10%` | `-0.0002 / -0.0002` | `-0.0014 / +0.0002` | `-0.0012 / -0.0014` |
+| EDA/TEMP dropout `20%` | `+0.0000 / +0.0000` | `-0.0024 / -0.0000` | `-0.0025 / -0.0017` |
+| Motion burst + drift `10%` | `-0.0142 / -0.0085` | `-0.0125 / +0.0031` | `-0.0341 / -0.0285` |
+| Motion burst + drift `20%` | `-0.0423 / -0.0284` | `-0.0338 / -0.0058` | `-0.0575 / -0.0469` |
+
+#### 7. Pure-C ARM Cortex-M4F Export (`c_export`, Fold-0 Tier 0/1/2, `200` Test Epochs incl. NaNs)
+Compiled with `arm-none-eabi-gcc -Os -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -std=c99 -Wall -Wextra -Werror -c` (`naive_unrolled_fp64` measured with `-O3`):
+| Format | `.text` | `.rodata` | Total Flash | Static SRAM | Reduction | Host `gcc` Match / `dK` | nRF52840 (`1 MB` / `768 KB` avail) | Apollo4 (`2 MB`) |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| `naive_unrolled_fp64` | — | — | `4,369,304 B` | `0 B` | `1.00×` | `100.0%` (`0.00e+00`) | `416.7%` tot / `555.6%` av (`FAIL`) | `208.3%` (`FAIL`) |
+| `soa_fp32` (lossless) | `1,296 B` | `813,600 B` | `814,896 B` | `0 B` | **`5.36×`** | `100.0%` (`≤6.85e-7`, `dK=0.0`) | `77.7%` tot / `103.6%` av (`FAIL`) | `38.9%` (`PASS`) |
+| **`soa_int16`** (`-32768=NaN`) | `1,800 B` | `530,936 B` | **`532,736 B`** | `0 B` | **`8.20×`** | **`100.0%` (`dK=0.0` all 3 tiers)** | **`50.8%` tot / `67.7%` av (`PASS`)** | **`25.4%` (`PASS`)** |
+
+- **Additional Phase 4B Outputs (`OUTPUT_DIR/cascade/`)**: `per_subject_cascade_summary.csv` (`100 × 80`), `case_study_traces.parquet` (`48.8 KB`, lowest vs. highest fragmentation/OSA patients), `mcu_c_export_footprint.json`, `c_export/tier{0,1,2}_soa_{fp32,int16}.{h,c,o}`, `live_progress_4b.json`.
+
+### Running Phase 4B & Tests
+```bash
+# C-export unit tests: NaN routing, naive FP64, soa_fp32, soa_int16, strict C99 flags (5 passed in 1.46s)
+pytest tests/test_c_export.py -v
+
+# Smoke tests (<5s each)
+python3 -u -m src.cascade.audits_and_robustness --config configs/cascade.yaml --smoke-test
+python3 -u main.py --stage c_export --config configs/cascade.yaml --smoke-test
+
+# Full Phase 4B runs (inside tmux with activate_ai)
+python3 -u -m src.cascade.audits_and_robustness --config configs/cascade.yaml
+python3 -u main.py --stage c_export --config configs/cascade.yaml
+```
+
 ## CLI Stages
 `main.py` accepts `--stage {verify_data,features,energy,optimize,cascade,c_export,dl_local,report,mesa_audit,mesa_extract,mesa_eval,all} --config <yaml> [--smoke-test] [--subjects N] [--non-causal-ablation]` and logs config hash, seed, git hash, Python version, worker cap, GPU memory cap, and resolved output paths.
 
@@ -425,6 +488,6 @@ python3 main.py --stage verify_data --config configs/data.yaml --smoke-test --su
 ```
 
 ## Notes
-- `arm-none-eabi-gcc` and `arm-none-eabi-size` are installed and verified (Phase 4B `c_export`: lossless `soa_fp32` = `814,896 B`, quantized `soa_int16` = `532,736 B` vs. naive FP64 `4,369,304 B`, **`8.20×` smaller**, `0 B` SRAM, fits nRF52840 & Apollo4 Flash).
-- Nordic PPK2 hardware power traces remain **`PENDING`** (`scripts/import_ppk2.py` checks `DATA_DIR/hw_traces/`).
+- `arm-none-eabi-gcc` and `arm-none-eabi-size` are installed and verified for Cortex-M4F cross-compilation (`c_export`).
+- Real Nordic PPK2 hardware power traces are `PENDING` (place captures in `DATA_DIR/hw_traces/` and run `scripts/import_ppk2.py`).
 - See [docs/lab_notes.md](docs/lab_notes.md) for Syncthing, `.env`, `.venv`, and Chrome Remote Desktop notes.
