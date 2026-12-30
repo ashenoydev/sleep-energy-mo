@@ -271,6 +271,37 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.stage == "c_export":
+        import json
+
+        from src.energy.c_export import run_c_export_stage
+
+        summary = run_c_export_stage(
+            cfg,
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            smoke_test=args.smoke_test,
+        )
+        print("=== c_export Summary ===")
+        print(
+            json.dumps(
+                {
+                    "arm_none_eabi_gcc_detected": summary["arm_none_eabi_gcc_detected"],
+                    "all_gcc_verified": summary["all_gcc_verified"],
+                    "all_arm_compiled": summary["all_arm_compiled"],
+                    "total_flash_bytes": summary["total_flash_bytes"],
+                    "total_sram_static_bytes": summary["total_sram_static_bytes"],
+                    "mcu_fit_checks": summary["mcu_fit_checks"],
+                    "runtime_sec": summary["runtime_sec"],
+                    "summary_json": str(out_dir / "cascade" / "mcu_c_export_footprint.json"),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     print(
         f"[Phase 0] Stage '{args.stage}' is scaffolded and not yet implemented. "
         "Proceed to the corresponding phase module."
