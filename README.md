@@ -6,9 +6,10 @@
 - **Phase 0 (Workspace & Scaffold)**: Complete (tagged `phase0`, commit `6a63f82`).
 - **Phase 1 (`verify_data` — Phase-Aligned DREAMT v2.2.0 Audit, Label Maps & Nested CV Splits)**: Complete (tagged `phase1`, commit `f250474`).
 - **Phase 2 (`features` — Strictly Causal Multi-Scale Extraction, Metrics, Tuned HMM & Leak-Free Baselines)**: Complete (tagged `phase2`, commit `64dd660`).
-- **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (pending commit).
-- **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (pending commit).
-- Adaptive cascades (Phase 4), hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 3A (`energy` — Shared-Cost Energy DAG, 5-Component Anatomy, MCU Constraints, Sensitivity & Theory)**: Complete (commit `c141be9`).
+- **Phase 3B (`optimize` — Resumable, Leak-Free Tri-Objective MOFS Engine & 5-Fold Comparators)**: Complete (commit `f466698`).
+- **Phase 4A (`cascade` — Strictly Causal 3-Tier Adaptive Sensing Cascade & A10–A12 Ablations)**: Complete (tagged `phase4a`, commit `1f4d131`).
+- C-export/MCU benchmarking (Phase 4B), DL baselines, hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -27,6 +28,7 @@ SleepEnergyMO/
 ├── run_nsga2.py                 # Phase 3B Modality-Aware NSGA-II & benchmark wrapper
 ├── run_moead.py                 # Phase 3B MOEA/D comparator wrapper
 ├── run_mofs_comparators.py      # Phase 3B Random, Single-Obj, A8a–A8c & MO-GWO wrapper
+├── run_cascade.py               # Phase 4A strictly causal 3-tier adaptive sensing cascade runner
 ├── configs/
 │   ├── data.yaml                # DREAMT v2.2.0 / MESA config & subject-grouped splits
 │   ├── splits/
@@ -43,7 +45,7 @@ SleepEnergyMO/
 │   ├── energy/                  # dag.py, mcu_constraints.py, sensitivity.py (Phase 3A)
 │   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (Phase 2)
 │   ├── search/                  # operators.py, mofs.py (Phase 3B)
-│   ├── cascade/                 # (Planned) Adaptive sensing cascade
+│   ├── cascade/                 # tiers.py, gate.py, simulate.py (Phase 4A)
 │   └── eval/                    # metrics.py (Phase 2); C export & reporting planned
 ├── scripts/
 │   ├── setup_workspace.py       # Creates workspace subfolders and .stignore files
@@ -55,7 +57,8 @@ SleepEnergyMO/
 │   ├── test_leakage.py              # Phase 1 nested CV zero-leakage & determinism tests
 │   ├── test_causality.py            # Phase 2 strict causality, non-causal leak & collinear-drop tests
 │   ├── test_energy_dag.py           # Phase 3A Energy DAG, submodularity, MCU & progress tests
-│   └── test_search_operators.py     # Phase 3B mutation, repair, seeding, LRU cache & HV tests
+│   ├── test_search_operators.py     # Phase 3B mutation, repair, seeding, LRU cache & HV tests
+│   └── test_cascade_causality.py    # Phase 4A strict causality, buffer-fill, warm-up, dwell & SQI tests
 ├── docs/                        # PHASE_STATE.md, lab_notes.md, and scaffold documentation
 ├── dgx_bundle/                  # Offload bundle staging
 └── artifact/                    # Manuscript/thesis artifact outputs
@@ -334,6 +337,56 @@ python3 -u run_nsga2.py --config configs/search.yaml --smoke-test --pop 8 --gen 
 python3 -u run_nsga2.py --config configs/search.yaml
 python3 -u run_moead.py --config configs/search.yaml
 python3 -u run_mofs_comparators.py --config configs/search.yaml --methods random single_obj nsga2_no_night nsga2_additive nsga2_no_mod_mut
+```
+
+### Phase 3B → Phase 4A Handoff Notes
+- **Sparse-Mask HMM Over-Smoothing**: Applying Phase 2's unweighted HMM (`transition_weight=1.0`) blindly to sparse MOFS masks degraded outer-test κ₄ (`0.2820 → 0.2605` on `nsga2`, `0.2874 → 0.2626` on `moead`). Phase 4A resolves this by tuning `transition_weight ∈ {0.0, 0.25, 0.50, 1.0}` jointly with `prior_power ∈ {0.0, 0.15, 0.30, 0.50}` strictly on inner folds (`0.0` = exact per-epoch fallback).
+- **Tier-2 Optical Mask Guarantee**: Because `nsga2`'s default selected operating point averaged `5.59 mJ/ep` (mostly non-optical), Phase 4A explicitly pulls the highest inner-κ₄ feasible **optical** (`z_ppg == 1`) Pareto mask per outer fold (with Full-Set fallback tolerance `0.005`), recovering **5/5 optical Tier-2 models** that raise `static_tier2` HMM κ₄ to **`0.3376`** (`+0.0189` over Phase 2 Full Set).
+
+## Phase 4A: Strictly Causal 3-Tier Adaptive Sensing Cascade (`cascade`)
+> **Status Stamp**: `COUNTERFACTUAL ANALYTICAL ESTIMATES (RETROSPECTIVE RECORDING)` | **Board Power**: `PENDING` | **Constants**: `ASSUMPTION`
+
+Phase 4A builds a strictly causal, physically constrained 3-tier cascade (`T0: ACC` → `T1: Non-Optical` → `T2: Optical PPG`) using Phase 3B per-fold Pareto masks, inner-fold calibration with an argmax-safety guard, weighted causal HMM smoothing (`decision_delay_sec=0`), `15 s` optical cold-start warm-up penalty (`38.70 mJ`), honest multi-epoch rolling PPG buffer-fill (`NaN` until filled), motion-SQI pre-gate (`acc_motion_sqi_flag < 0.5` blocks escalation), and active PPG-SQI fallback (`ppg_sqi_pass == 0` overrides dwell and bills partial PPG+bandpass+SQI energy).
+
+### Verified Tier Masks, Calibration & Weighted HMM (5 Outer Folds, `1,773.0 s` / `29.6 min`)
+- **Checkpoints (`DATA_DIR/checkpoints/cascade_tiers/`)**: **`15/15`** `.pkl` files (`fold{0..4}_tier{0,1,2}_*.pkl`) ready for Phase 4B C-export.
+- **Calibrator Selection**: `temperature_scaling` won **`15/15`** tier-folds under the cross-inner-fold argmax-safety guard (`±0.005` κ₄ tolerance vs. temperature scaling).
+| Tier (Phase 3B NSGA-II archive) | `k` (F0–F4) | Sensors (`has_ppg`) | `E` (mJ/ep, avg) | ECE (raw→cal) | Brier (raw→cal) | HMM `(w, pp)` F0–F4 |
+|---|---|---|---:|---:|---:|---|
+| **T0** (`tier0_acc_only`) | 26/8/15/8/10 | `ACC` (`False`) | `0.357–0.387` (`0.37`) | `0.079→0.051` | `0.496→0.487` | `(0/.15),(0/.3),(.25/.15),(.25/.15),(0/.15)` |
+| **T1** (`tier1_non_optical`) | 14/20/16/14/11 | `ACC+EDA/TEMP` (`False`) | `0.552–4.362` (`2.05`) | `0.081→0.046` | `0.491→0.482` | `(0/.15),(0/.15),(0/.15),(0/0),(0/0)` |
+| **T2** (`tier2_optical`) | 27/14/33/24/25 | **`PPG+...` (`True` 5/5)** | `77.79–81.87` (`80.29`) | `0.074→0.036` | `0.468→0.463` | `(.25/.3),(.25/.3),(.5/.3),(.25/.15),(.25/.3)` |
+
+### Verified Phase 4A OOF Results (`80,189` Epochs, `150 mAh / 3.7 V`)
+| Policy | `E` (mJ/ep) | Sav vs Full | Occ `T0/T1/T2%` | PE κ₄ / MF1 / TST / `f2` | HMM(0s) κ₄ / MF1 / TST / `f2` | Δ vs mStat (PE/HMM) | Nights `+0/+50/+100uW` |
+|---|---:|---:|---|---|---|---|---|
+| `static_tier0` | `0.37` | `99.5%` | `100/0/0` | `0.2780/0.3410/48.1m/1.017` | `0.2787/0.3659/46.6m/0.974` | `+0.0063/+0.0070` | `5640/1114/618` |
+| `static_tier1` | `2.05` | `97.5%` | `0/100/0` | `0.2730/0.3430/48.4m/1.029` | `0.2758/0.3613/47.6m/1.002` | `+0.0013/+0.0041` | `1015/586/412` |
+| **`static_tier2`** | `80.29` | `2.0%` | `0/0/100` | `0.3312/0.4209/46.4m/0.963` | **`0.3376/0.4492/45.6m/0.937`** | `+0.0138/+0.0201` | `25.9/25.5/25.0` |
+| `A10a_periodic_duty` | `59.40` | `27.5%` | `0/33.5/66.5` | `0.2719/0.3451/48.4m/1.014` | `0.2711/0.3583/47.5m/0.988` | `−0.0371/−0.0379` | `35.0/34.2/33.4` |
+| `A10b_random_duty` | `56.28` | `31.3%` | `0/33.0/67.0` | `0.2847/0.3625/44.5m/0.972` | `0.2874/0.3785/43.5m/0.942` | `−0.0231/−0.0204` | `37.0/36.0/35.1` |
+| **`A10c_time_of_night_b6`** | **`51.69`** | **`36.9%`** | `0/36.7/63.3` | **`0.3110/0.3932/46.1m/0.961`** | **`0.3189/0.4402/46.3m/0.928`** | **`+0.0050/+0.0129`** | `40.3/39.1/38.1` |
+| `A11a_entropy_cal` | `55.91` | `31.7%` | `4.8/27.0/68.2` | `0.3041/0.3998/45.9m/0.969` | `0.3150/0.4288/44.6m/0.924` | `−0.0035/+0.0073` | `37.2/36.3/35.3` |
+| **`A11b_entropy_cal_sqi`** | **`55.37`** | **`32.4%`** | **`4.8/27.8/67.4`** | `0.3048/0.4003/45.8m/0.962` | **`0.3157/0.4299/44.4m/0.916`** | `−0.0026/+0.0083` | `37.6/36.6/35.7` |
+| `A11c_voi_utility` | `77.78` | `5.0%` | `0.6/2.8/96.6` | `0.3316/0.4200/45.5m/0.937` | `0.3392/0.4518/44.8m/0.910` | `+0.0152/+0.0228` | `26.8/26.3/25.8` |
+| `A11d_entropy_uncal` | `57.27` | `30.1%` | `5.3/24.7/70.0` | `0.3066/0.3957/44.8m/0.959` | `0.3157/0.4256/44.0m/0.932` | `−0.0016/+0.0076` | `36.3/35.4/34.5` |
+
+- **Key Takeaways**:
+  - **SAQC Bottleneck Reduced**: Tier-2 occupancy dropped from `90.17%` → **`67.4%`** (`A11b`, `26.77±14.28` switches/night, `12.36±7.07` cold warm-ups/night) / **`63.3%`** (`A10c`).
+  - **Dynamic vs. Matched-Duty**: `A11b` beats `A10a_periodic_duty` (`+0.0446` HMM κ₄) and `A10b_random_duty` (`+0.0283`), and beats uncalibrated `A11d` on energy (`−1.90 mJ/ep`, `−2.6%` PPG) at identical HMM κ₄=`0.3157` (Proposition 2).
+  - **Honest Result**: Fixed `A10c_time_of_night_b6` (`51.69 mJ/ep`, `63.3%` PPG, zero chatter) outperformed `A11b` on both energy (`−3.68 mJ/ep`) and κ₄ (`+0.0062` PE / `+0.0032` HMM); `A11c_voi_utility` stayed near-always-on (`96.6%` T2).
+  - **A12 Non-Causal Reference**: `causal_hmm_0s` (`0 s`) κ₄=`0.2918` vs. `centered_5ep` (`60 s`) κ₄=`0.3293` (`Δ=+0.0376`) vs. `whole_night_11ep` κ₄=`0.3218` (`Δ=+0.0300`).
+
+### Running Phase 4A & Tests
+```bash
+# Causality, buffer-fill, warm-up, dwell, weighted HMM & motion-SQI polarity tests (7 passed in 0.73s)
+pytest tests/test_cascade_causality.py -v
+
+# Smoke test (<25s, isolated smoke_test/ subfolder)
+python3 -u run_cascade.py --config configs/cascade.yaml --smoke-test --folds 1
+
+# Full 5-fold cascade sweep (inside tmux with activate_ai; ~29.6 min)
+python3 -u run_cascade.py --config configs/cascade.yaml
 ```
 
 ## CLI Stages
