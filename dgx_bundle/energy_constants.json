@@ -1,0 +1,110 @@
+{
+  "schema_version": "phase5b_v1",
+  "estimate_stamp": "ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER",
+  "board_measurement_status": "PENDING",
+  "source_configs": [
+    "configs/energy.yaml",
+    "configs/mcu_profiles/nrf52840.yaml",
+    "configs/mcu_profiles/apollo4.yaml"
+  ],
+  "timing": {
+    "epoch_sec": 30.0,
+    "night_hours": 8.0,
+    "epochs_per_night": 960.0
+  },
+  "battery": {
+    "capacity_mah": 150.0,
+    "nominal_voltage_v": 3.7,
+    "energy_mwh": 555.0,
+    "energy_j": 1998.0,
+    "status": "ASSUMPTION"
+  },
+  "platform_power_floors_uw": [0, 50, 100],
+  "sensors_mj_per_epoch": {
+    "PPG_afe_mj": 32.4,
+    "PPG_led_mj": 45.0,
+    "PPG_total_mj": 77.4,
+    "ACC_mj": 0.108,
+    "EDA_mj": 3.78,
+    "TEMP_mj": 0.189,
+    "status": "ASSUMPTION"
+  },
+  "idle_mj_per_epoch": {
+    "nrf52840": 0.24,
+    "status": "ASSUMPTION",
+    "note": "Exact Phase 3A/5A verified DAG idle_mj (MCU sleep + extra rail leakage + sensor sleep)"
+  },
+  "reference_phase3a_full_77_mj_per_epoch": 81.901714,
+  "mcu_profiles": {
+    "nrf52840": {
+      "name": "nrf52840",
+      "core": "ARM Cortex-M4F",
+      "clock_mhz": 64.0,
+      "flash_kb": 1024.0,
+      "sram_kb": 256.0,
+      "firmware_base_flash_kb": 256.0,
+      "rtos_ble_sram_kb": 64.0,
+      "working_memory_sram_kb": 16.0,
+      "max_epoch_latency_ms": 500.0,
+      "vdd_v": 3.0,
+      "active_power_mw": 9.9,
+      "sleep_power_mw": 0.006,
+      "cycles_per_op": 1.5,
+      "eps_op_pj": 232.0,
+      "energy_per_mac_pj": 155.0,
+      "status": "ASSUMPTION"
+    },
+    "apollo4": {
+      "name": "apollo4",
+      "core": "ARM Cortex-M4F (SPOT)",
+      "clock_mhz": 96.0,
+      "flash_kb": 2048.0,
+      "sram_kb": 2752.0,
+      "conservative_sram_check_kb": 1024.0,
+      "firmware_base_flash_kb": 320.0,
+      "rtos_ble_sram_kb": 96.0,
+      "working_memory_sram_kb": 24.0,
+      "max_epoch_latency_ms": 500.0,
+      "vdd_v": 1.8,
+      "active_power_mw": 1.62,
+      "sleep_power_mw": 0.0018,
+      "cycles_per_op": 1.5,
+      "eps_op_pj": 25.3,
+      "energy_per_mac_pj": 16.9,
+      "status": "ASSUMPTION"
+    }
+  },
+  "phase4b_lgbm_cascade_anchor": {
+    "static_tier2_mj_per_epoch": 80.29,
+    "static_tier2_hmm_k4": 0.3376,
+    "static_tier2_hmm_mf1": 0.4492,
+    "static_tier2_tst_mae_min": 45.6,
+    "A10c_b6_mj_per_epoch": 51.69,
+    "A10c_b6_hmm_k4": 0.3189,
+    "A10c_b6_tst_mae_min": 46.3,
+    "A11b_cal_sqi_mj_per_epoch": 55.37,
+    "A11b_cal_sqi_hmm_k4": 0.3157,
+    "A11b_cal_sqi_tst_mae_min": 44.4,
+    "soa_int16_flash_bytes": 532736,
+    "soa_int16_sram_static_bytes": 0,
+    "soa_fp32_flash_bytes": 814896,
+    "nrf52840_soa_int16_status": "PASS",
+    "apollo4_soa_int16_status": "PASS"
+  },
+  "phase5a_local_dl_anchor": {
+    "Causal1DTCN": {
+      "decision_delay_sec": 0,
+      "pooled_k4_cal": 0.27154,
+      "tst_mae_min": 55.725,
+      "total_mj_per_epoch": 82.010824,
+      "nrf52840_int8_status": "PASS"
+    },
+    "CNNBiGRU": {
+      "decision_delay_sec": "whole_night",
+      "pooled_k4_cal": 0.3106,
+      "tst_mae_min": 55.075,
+      "total_mj_per_epoch": 81.998411,
+      "nrf52840_int8_status": "FAIL (SRAM 140.05%)"
+    }
+  }
+}

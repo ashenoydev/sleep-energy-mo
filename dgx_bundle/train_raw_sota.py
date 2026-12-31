@@ -1,0 +1,1742 @@
+#!/usr/bin/env python3
+"""Phase 5B standalone DGX A100 training script for raw-signal SOTA baselines.
+
+Zero imports from ``src/`` so this script runs cleanly inside the isolated
+Docker container mount ``/workspace/SleepEnergyMO/code/dgx_bundle/``.
+
+Models trained on the exact frozen 5 outer DREAMT subject folds (100 subjects,
+80,189 phase-aligned valid epochs):
+  1a. SleepPPGNet_Causal_BVP       (raw 64 Hz BVP, decision_delay_sec=0)
+  1b. SleepPPGNet_Causal_BVP_ACC   (raw 64 Hz BVP+ACC, decision_delay_sec=0)
+  2.  STFT_UNet_BVP_ACC            (2D STFT spectrogram U-Net, whole_night)
+
+Outputs (written atomically via temp file + fsync + os.replace):
+  - <out_dir>/oof_preds_dgx.parquet
+  - <out_dir>/metrics_dgx.json
+  - <out_dir>/flops_dgx.json
+  - <out_dir>/checkpoints/<model>_fold<k>.pt   (for automatic resume)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import math
+import os
+import random
+import shutil
+import sys
+import time
+import uuid
+import warnings
+from pathlib import Path
+from typing import Any
+
+# Enable line-buffered stdout immediately for live tmux / tee monitoring
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
+except Exception:
+    pass
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from scipy.optimize import minimize_scalar
+from scipy.special import softmax
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    cohen_kappa_score,
+    f1_score,
+    precision_recall_fscore_support,
+)
+from torch.utils.data import DataLoader, Dataset
+
+# ---------------------------------------------------------------------------
+# Constants (standalone mirror of Phase 1-5A metadata)
+# ---------------------------------------------------------------------------
+
+EXPECTED_SHA256 = "57a527b6a1043f19c2fa7f5c2b45581b0d46fb9d4cd0c2193720615126b25e83"
+EXPECTED_FULL_SUBJECTS = 100
+EXPECTED_FULL_EPOCHS = 80189
+IGNORE_INDEX = -100
+_EPS = 1e-12
+
+CLASS_NAMES = {
+    "primary_4class": ("W", "Light", "Deep", "REM"),
+    "secondary_3class": ("W", "NREM", "R"),
+    "secondary_5class": ("W", "N1", "N2", "N3", "R"),
+}
+SCHEME_SLEEP_INDICES = {
+    "primary_4class": {1, 2, 3},
+    "secondary_3class": {1, 2},
+    "secondary_5class": {1, 2, 3, 4},
+}
+SCHEME_REM_INDEX = {
+    "primary_4class": 3,
+    "secondary_3class": 2,
+    "secondary_5class": 4,
+}
+SCHEME_N3_INDEX = {
+    "primary_4class": 2,
+    "secondary_3class": None,
+    "secondary_5class": 3,
+}
+
+MODEL_CHOICES = (
+    "SleepPPGNet_Causal_BVP",
+    "SleepPPGNet_Causal_BVP_ACC",
+    "STFT_UNet_BVP_ACC",
+)
+
+
+# ---------------------------------------------------------------------------
+# Formatting, seeding & atomic I/O helpers
+# ---------------------------------------------------------------------------
+
+
+def _ts() -> str:
+    return datetime.datetime.now().strftime("%H:%M:%S")
+
+
+def _fmt_dur(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    if sec < 60.0:
+        return f"{int(round(sec))}s"
+    mins, rem = divmod(int(round(sec)), 60)
+    if mins < 60:
+        return f"{mins}m{rem:02d}s"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h{mins:02d}m"
+
+
+def seed_everything(seed: int = 42, deterministic: bool = True) -> None:
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if deterministic:
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_save_json(obj: Any, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    payload = json.dumps(obj, indent=2, default=str).encode("utf-8")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+def atomic_save_parquet(df: pd.DataFrame, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp.parquet"
+    try:
+        df.to_parquet(tmp, index=False)
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+def atomic_torch_save(obj: Any, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp.pt"
+    try:
+        torch.save(obj, tmp)
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+def peak_vram_mb(device: torch.device) -> float:
+    if device.type != "cuda" or not torch.cuda.is_available():
+        return 0.0
+    return float(torch.cuda.max_memory_allocated(device) / (1024 * 1024))
+
+
+# ---------------------------------------------------------------------------
+# Metrics & temperature scaling (exact mirror of src/eval/metrics.py)
+# ---------------------------------------------------------------------------
+
+
+def _nll_temperature(temp: float, logits: np.ndarray, y: np.ndarray) -> float:
+    scaled = logits / max(temp, 1e-3)
+    p = softmax(scaled, axis=1)
+    p_true = np.clip(p[np.arange(y.size), y], _EPS, 1.0)
+    return float(-np.mean(np.log(p_true)))
+
+
+def fit_temperature_scaling_logits(logits: np.ndarray, y: np.ndarray) -> float:
+    arr = np.asarray(logits, dtype=np.float64)
+    yt = np.asarray(y, dtype=np.int64)
+    if yt.size == 0:
+        return 1.0
+    res = minimize_scalar(
+        _nll_temperature,
+        bounds=(0.25, 5.0),
+        method="bounded",
+        args=(arr, yt),
+    )
+    return float(res.x) if res.success and math.isfinite(res.x) else 1.0
+
+
+def apply_temperature_scaling_logits(logits: np.ndarray, temp: float) -> np.ndarray:
+    arr = np.asarray(logits, dtype=np.float64)
+    return softmax(arr / max(temp, 1e-3), axis=1)
+
+
+def collapse_probs_4_to_3(probs_4: np.ndarray) -> np.ndarray:
+    """Collapse [W, Light, Deep, REM] -> [W, NREM(Light+Deep), REM]."""
+    p = np.asarray(probs_4, dtype=np.float64)
+    out = np.zeros((p.shape[0], 3), dtype=np.float64)
+    out[:, 0] = p[:, 0]
+    out[:, 1] = p[:, 1] + p[:, 2]
+    out[:, 2] = p[:, 3]
+    return out
+
+
+def compute_classification_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    scheme: str = "primary_4class",
+) -> dict[str, Any]:
+    yt = np.asarray(y_true, dtype=np.int64)
+    yp = np.asarray(y_pred, dtype=np.int64)
+    class_names = CLASS_NAMES[scheme]
+    labels = list(range(len(class_names)))
+    if yt.size == 0:
+        return {
+            "n_epochs": 0,
+            "cohen_kappa": float("nan"),
+            "macro_f1": float("nan"),
+            "weighted_f1": float("nan"),
+            "balanced_acc": float("nan"),
+            "per_class": {},
+        }
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=r"y_pred contains classes not in y_true")
+        kappa = float(cohen_kappa_score(yt, yp, labels=labels))
+        bal_acc = float(balanced_accuracy_score(yt, yp))
+    macro_f1 = float(f1_score(yt, yp, labels=labels, average="macro", zero_division=0))
+    weighted_f1 = float(f1_score(yt, yp, labels=labels, average="weighted", zero_division=0))
+    prec, rec, f1, sup = precision_recall_fscore_support(
+        yt, yp, labels=labels, average=None, zero_division=0
+    )
+    per_class = {
+        cname: {
+            "precision": round(float(prec[i]), 5),
+            "recall": round(float(rec[i]), 5),
+            "f1": round(float(f1[i]), 5),
+            "support": int(sup[i]),
+        }
+        for i, cname in enumerate(class_names)
+    }
+    return {
+        "n_epochs": int(yt.size),
+        "cohen_kappa": round(kappa, 5) if math.isfinite(kappa) else float("nan"),
+        "macro_f1": round(macro_f1, 5),
+        "weighted_f1": round(weighted_f1, 5),
+        "balanced_acc": round(bal_acc, 5) if math.isfinite(bal_acc) else float("nan"),
+        "per_class": per_class,
+    }
+
+
+def compute_calibration_metrics(
+    y_true: np.ndarray,
+    probs: np.ndarray,
+    n_bins: int = 10,
+) -> dict[str, float]:
+    yt = np.asarray(y_true, dtype=np.int64)
+    p = np.asarray(probs, dtype=np.float64)
+    n, k = p.shape
+    if n == 0:
+        return {"brier": float("nan"), "ece": float("nan")}
+    p_sum = np.sum(p, axis=1, keepdims=True)
+    p_norm = np.where(p_sum > 0, p / np.maximum(p_sum, 1e-12), 1.0 / k)
+    one_hot = np.zeros_like(p_norm)
+    one_hot[np.arange(n), yt] = 1.0
+    brier = float(np.mean(np.sum((p_norm - one_hot) ** 2, axis=1)))
+    conf = np.max(p_norm, axis=1)
+    pred = np.argmax(p_norm, axis=1)
+    correct = (pred == yt).astype(np.float64)
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for b in range(n_bins):
+        mask = (conf >= edges[b]) & (conf <= edges[b + 1]) if b == n_bins - 1 else (conf >= edges[b]) & (conf < edges[b + 1])
+        if np.any(mask):
+            ece += (float(np.sum(mask)) / n) * abs(float(np.mean(correct[mask])) - float(np.mean(conf[mask])))
+    return {"brier": round(brier, 5), "ece": round(ece, 5)}
+
+
+def compute_night_endpoints_single(
+    labels: np.ndarray,
+    *,
+    scheme: str = "primary_4class",
+    epoch_sec: int = 30,
+) -> dict[str, float]:
+    arr = np.asarray(labels, dtype=np.int64)
+    n_valid = int(arr.size)
+    if n_valid == 0:
+        return {k: float("nan") for k in ("tst_min", "se_pct", "sol_min", "waso_min", "rem_pct_tst", "n3_pct_tst")}
+    sleep_set = SCHEME_SLEEP_INDICES[scheme]
+    rem_idx = SCHEME_REM_INDEX[scheme]
+    n3_idx = SCHEME_N3_INDEX[scheme]
+    ep_min = epoch_sec / 60.0
+    is_sleep = np.isin(arr, list(sleep_set))
+    sleep_pos = np.flatnonzero(is_sleep)
+    n_sleep = int(sleep_pos.size)
+    tib_min = n_valid * ep_min
+    tst_min = n_sleep * ep_min
+    se_pct = 100.0 * tst_min / tib_min if tib_min > 0 else float("nan")
+    if n_sleep > 0:
+        first_s, last_s = int(sleep_pos[0]), int(sleep_pos[-1])
+        sol_min = float(np.sum(arr[:first_s] == 0)) * ep_min
+        waso_min = float(np.sum(arr[first_s : last_s + 1] == 0)) * ep_min
+        rem_pct = 100.0 * float(np.sum(arr == rem_idx)) / n_sleep
+        n3_pct = 100.0 * float(np.sum(arr == n3_idx)) / n_sleep if n3_idx is not None else float("nan")
+    else:
+        sol_min, waso_min, rem_pct, n3_pct = tib_min, 0.0, float("nan"), float("nan")
+    return {
+        "tst_min": tst_min,
+        "se_pct": se_pct,
+        "sol_min": sol_min,
+        "waso_min": waso_min,
+        "rem_pct_tst": rem_pct,
+        "n3_pct_tst": n3_pct,
+    }
+
+
+def compute_subject_and_pooled_metrics(
+    subject_ids: np.ndarray,
+    epoch_idx: np.ndarray,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    scheme: str = "primary_4class",
+    epoch_sec: int = 30,
+    probs: np.ndarray | None = None,
+) -> dict[str, Any]:
+    df = pd.DataFrame(
+        {"subject_id": subject_ids, "epoch_idx": epoch_idx, "y_true": y_true, "y_pred": y_pred}
+    ).sort_values(["subject_id", "epoch_idx"])
+    pooled = compute_classification_metrics(df["y_true"].to_numpy(), df["y_pred"].to_numpy(), scheme=scheme)
+    calib = compute_calibration_metrics(y_true, probs) if probs is not None else {"brier": float("nan"), "ece": float("nan")}
+
+    endpoint_keys = ["tst_min", "se_pct", "sol_min", "waso_min", "rem_pct_tst"]
+    if SCHEME_N3_INDEX[scheme] is not None:
+        endpoint_keys.append("n3_pct_tst")
+
+    rows: list[dict[str, Any]] = []
+    for sid, grp in df.groupby("subject_id", sort=True):
+        yt = grp["y_true"].to_numpy(dtype=np.int64)
+        yp = grp["y_pred"].to_numpy(dtype=np.int64)
+        sc = compute_classification_metrics(yt, yp, scheme=scheme)
+        ep_t = compute_night_endpoints_single(yt, scheme=scheme, epoch_sec=epoch_sec)
+        ep_p = compute_night_endpoints_single(yp, scheme=scheme, epoch_sec=epoch_sec)
+        row: dict[str, Any] = {
+            "subject_id": str(sid),
+            "n_epochs": int(yt.size),
+            "cohen_kappa": sc["cohen_kappa"],
+            "macro_f1": sc["macro_f1"],
+            "weighted_f1": sc["weighted_f1"],
+            "balanced_acc": sc["balanced_acc"],
+        }
+        for k in endpoint_keys:
+            row[f"err_{k}"] = ep_p[k] - ep_t[k]
+        rows.append(row)
+    sdf = pd.DataFrame(rows)
+
+    def _sm(s: pd.Series) -> float:
+        v = s.to_numpy(dtype=np.float64)
+        v = v[np.isfinite(v)]
+        return round(float(np.mean(v)), 5) if v.size > 0 else float("nan")
+
+    def _ss(s: pd.Series) -> float:
+        v = s.to_numpy(dtype=np.float64)
+        v = v[np.isfinite(v)]
+        return round(float(np.std(v)), 5) if v.size > 0 else float("nan")
+
+    ep_mae: dict[str, float] = {}
+    ep_bias: dict[str, float] = {}
+    for k in endpoint_keys:
+        e = sdf[f"err_{k}"].to_numpy(dtype=np.float64)
+        e = e[np.isfinite(e)]
+        ep_mae[k] = round(float(np.mean(np.abs(e))), 4) if e.size > 0 else float("nan")
+        ep_bias[k] = round(float(np.mean(e)), 4) if e.size > 0 else float("nan")
+
+    return {
+        "scheme": scheme,
+        "n_subjects": int(len(sdf)),
+        "pooled": pooled,
+        "calibration": calib,
+        "per_subject_mean": {
+            "cohen_kappa": _sm(sdf["cohen_kappa"]),
+            "cohen_kappa_std": _ss(sdf["cohen_kappa"]),
+            "macro_f1": _sm(sdf["macro_f1"]),
+            "macro_f1_std": _ss(sdf["macro_f1"]),
+            "weighted_f1": _sm(sdf["weighted_f1"]),
+            "balanced_acc": _sm(sdf["balanced_acc"]),
+        },
+        "endpoint_mae": ep_mae,
+        "endpoint_bias": ep_bias,
+    }
+
+
+def compute_5class_presence_note(y5: np.ndarray) -> dict[str, Any]:
+    """Report native 5-class label distribution (N1/N2 availability check)."""
+    vals, cnts = np.unique(np.asarray(y5, dtype=np.int64), return_counts=True)
+    names = CLASS_NAMES["secondary_5class"]
+    counts = {names[int(v)]: int(c) for v, c in zip(vals, cnts) if 0 <= int(v) < len(names)}
+    return {
+        "n1_present": counts.get("N1", 0) > 0,
+        "n2_present": counts.get("N2", 0) > 0,
+        "counts": counts,
+        "note": "Primary models train on 4-class (W, Light=N1+N2, Deep=N3, REM); 5-class counts recorded for cohort transparency.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Standardization (strictly causal online vs. non-causal per-night)
+# ---------------------------------------------------------------------------
+
+
+def standardize_subject_causal(x: np.ndarray, clip_val: float = 8.0) -> np.ndarray:
+    """Strictly causal per-subject online standardization with 1-epoch warmup.
+
+    Args:
+        x: shape (T, C, L) float32/float16 raw epochs ordered chronologically.
+    Returns:
+        float32 array of shape (T, C, L) where epoch t depends ONLY on epochs 0..t.
+    """
+    arr = np.asarray(x, dtype=np.float32)
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    t, c, length = arr.shape
+    out = np.empty_like(arr, dtype=np.float32)
+    # Cumulative per-epoch mean and sum of squares in float64 for numerical stability
+    ep_sum = arr.astype(np.float64).sum(axis=2)           # (T, C)
+    ep_sq = (arr.astype(np.float64) ** 2).sum(axis=2)     # (T, C)
+    cum_sum = np.cumsum(ep_sum, axis=0)                   # (T, C)
+    cum_sq = np.cumsum(ep_sq, axis=0)                     # (T, C)
+    counts = (np.arange(1, t + 1, dtype=np.float64) * length)[:, None]
+    run_mean = cum_sum / counts
+    run_var = np.maximum(cum_sq / counts - run_mean ** 2, 1e-6)
+    run_std = np.sqrt(run_var)
+    mean_f = run_mean.astype(np.float32)[:, :, None]
+    std_f = run_std.astype(np.float32)[:, :, None]
+    out[:] = np.clip((arr - mean_f) / np.maximum(std_f, 1e-4), -clip_val, clip_val)
+    return out
+
+
+def standardize_subject_whole_night(x: np.ndarray, clip_val: float = 8.0) -> np.ndarray:
+    """Non-causal per-night standardization (used ONLY by STFT_UNet_BVP_ACC)."""
+    arr = np.asarray(x, dtype=np.float32)
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    mean = arr.mean(axis=(0, 2), keepdims=True)
+    std = np.maximum(arr.std(axis=(0, 2), keepdims=True), 1e-4)
+    return np.clip((arr - mean) / std, -clip_val, clip_val).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Dataset & train-fold-only waveform augmentation
+# ---------------------------------------------------------------------------
+
+
+class RawNightDataset(Dataset):
+    """Variable-length full-night raw 64 Hz waveform dataset."""
+
+    def __init__(
+        self,
+        nights: list[dict[str, Any]],
+        *,
+        channel_indices: tuple[int, ...],
+        augment: bool = False,
+        has_acc: bool = False,
+    ) -> None:
+        self.nights = nights
+        self.channel_indices = channel_indices
+        self.augment = augment
+        self.has_acc = has_acc
+
+    def __len__(self) -> int:
+        return len(self.nights)
+
+    def _augment_waveform(self, x: np.ndarray) -> np.ndarray:
+        """Light train-fold-only waveform augmentation (zero aug on val/test)."""
+        out = x.copy()
+        c = out.shape[1]
+        # Mild amplitude scaling 0.9 - 1.1x per channel
+        scales = np.random.uniform(0.9, 1.1, size=(1, c, 1)).astype(np.float32)
+        out *= scales
+        # Small additive Gaussian noise
+        noise_std = np.random.uniform(0.01, 0.03)
+        out += np.random.normal(0.0, noise_std, size=out.shape).astype(np.float32)
+        # Random polarity / axis jitter on ACC channels only (indices 1, 2, 3)
+        if self.has_acc and c >= 4:
+            if np.random.rand() < 0.35:
+                signs = np.random.choice([-1.0, 1.0], size=(1, 3, 1)).astype(np.float32)
+                out[:, 1:4, :] *= signs
+            if np.random.rand() < 0.25:
+                perm = np.random.permutation(3) + 1
+                out[:, 1:4, :] = out[:, perm, :]
+        return out
+
+    def __getitem__(self, idx: int) -> dict[str, Any]:
+        rec = self.nights[idx]
+        x = rec["x"][:, self.channel_indices, :]
+        if self.augment:
+            x = self._augment_waveform(x)
+        return {
+            "subject_id": rec["subject_id"],
+            "x": x,
+            "y4": rec["y4"],
+            "y3": rec["y3"],
+            "y5": rec["y5"],
+            "epoch_idx": rec["epoch_idx"],
+        }
+
+
+def collate_raw_nights(batch: list[dict[str, Any]]) -> dict[str, Any]:
+    lengths = torch.tensor([b["x"].shape[0] for b in batch], dtype=torch.long)
+    max_t = int(lengths.max().item())
+    c = int(batch[0]["x"].shape[1])
+    sig_len = int(batch[0]["x"].shape[2])
+    bsz = len(batch)
+
+    x_pad = torch.zeros((bsz, max_t, c, sig_len), dtype=torch.float32)
+    y_pad = torch.full((bsz, max_t), IGNORE_INDEX, dtype=torch.long)
+    mask = torch.zeros((bsz, max_t), dtype=torch.bool)
+    for i, b in enumerate(batch):
+        t = b["x"].shape[0]
+        x_pad[i, :t] = torch.from_numpy(b["x"])
+        y_pad[i, :t] = torch.from_numpy(b["y4"])
+        mask[i, :t] = True
+
+    return {
+        "x": x_pad,
+        "y4": y_pad,
+        "mask": mask,
+        "lengths": lengths,
+        "subject_ids": [b["subject_id"] for b in batch],
+        "epoch_idx": [b["epoch_idx"] for b in batch],
+        "y3": [b["y3"] for b in batch],
+        "y5": [b["y5"] for b in batch],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Model 1a/1b: SleepPPGNet_Causal (1D-ResConv encoder + strictly causal TCN)
+# ---------------------------------------------------------------------------
+
+
+class ResConvBlock1d(nn.Module):
+    """Per-epoch 1D residual conv block (GroupNorm operates strictly per epoch)."""
+
+    def __init__(
+        self,
+        in_ch: int,
+        out_ch: int,
+        kernel_size: int = 5,
+        stride: int = 2,
+        dropout: float = 0.15,
+    ) -> None:
+        super().__init__()
+        pad = kernel_size // 2
+        g = 8 if out_ch % 8 == 0 else 4
+        self.conv1 = nn.Conv1d(in_ch, out_ch, kernel_size, stride=stride, padding=pad, bias=False)
+        self.norm1 = nn.GroupNorm(g, out_ch)
+        self.conv2 = nn.Conv1d(out_ch, out_ch, kernel_size, stride=1, padding=pad, bias=False)
+        self.norm2 = nn.GroupNorm(g, out_ch)
+        self.drop = nn.Dropout(dropout)
+        self.act = nn.GELU()
+        if stride != 1 or in_ch != out_ch:
+            self.skip = nn.Sequential(
+                nn.Conv1d(in_ch, out_ch, kernel_size=1, stride=stride, bias=False),
+                nn.GroupNorm(g, out_ch),
+            )
+        else:
+            self.skip = nn.Identity()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.act(self.norm1(self.conv1(x)))
+        h = self.drop(h)
+        h = self.norm2(self.conv2(h))
+        return self.act(h + self.skip(x))
+
+
+class CausalConv1d(nn.Module):
+    """1D conv with strictly left-only padding (zero future leakage)."""
+
+    def __init__(self, in_ch: int, out_ch: int, kernel_size: int, dilation: int = 1) -> None:
+        super().__init__()
+        self.pad = (kernel_size - 1) * dilation
+        self.conv = nn.Conv1d(in_ch, out_ch, kernel_size=kernel_size, dilation=dilation, padding=0)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.pad > 0:
+            x = F.pad(x, (self.pad, 0))
+        return self.conv(x)
+
+
+class CausalTCNBlockStrict(nn.Module):
+    """Strictly causal dilated residual TCN block with per-timestep LayerNorm."""
+
+    def __init__(self, channels: int, kernel_size: int = 3, dilation: int = 1, dropout: float = 0.25) -> None:
+        super().__init__()
+        self.conv1 = CausalConv1d(channels, channels, kernel_size=kernel_size, dilation=dilation)
+        self.norm1 = nn.LayerNorm(channels)
+        self.drop1 = nn.Dropout(dropout)
+        self.conv2 = CausalConv1d(channels, channels, kernel_size=kernel_size, dilation=dilation)
+        self.norm2 = nn.LayerNorm(channels)
+        self.drop2 = nn.Dropout(dropout)
+        self.act = nn.GELU()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.conv1(x)
+        h = self.norm1(h.transpose(1, 2)).transpose(1, 2)
+        h = self.drop1(self.act(h))
+        h = self.conv2(h)
+        h = self.norm2(h.transpose(1, 2)).transpose(1, 2)
+        h = self.drop2(self.act(h))
+        return x + h
+
+
+class SleepPPGNetCausal(nn.Module):
+    """Raw 64 Hz 1D-ResConv epoch encoder + strictly causal dilated TCN.
+
+    Input:  (B, T, C, L) where L = 1920 samples (30 s @ 64 Hz).
+    Output: (B, T, num_classes).
+    """
+
+    is_causal: bool = True
+    decision_delay_sec: int | str = 0
+
+    def __init__(
+        self,
+        in_channels: int,
+        num_classes: int = 4,
+        d_model: int = 128,
+        kernel_size: int = 3,
+        dilations: tuple[int, ...] = (1, 2, 4, 8, 16),
+        dropout: float = 0.25,
+    ) -> None:
+        super().__init__()
+        self.in_channels = in_channels
+        self.d_model = d_model
+        self.kernel_size = kernel_size
+        self.dilations = tuple(dilations)
+        self.receptive_field_epochs = 1 + 2 * (kernel_size - 1) * sum(self.dilations)
+
+        self.epoch_enc = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=7, stride=2, padding=3, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+            ResConvBlock1d(32, 48, kernel_size=5, stride=2, dropout=dropout * 0.5),
+            ResConvBlock1d(48, 64, kernel_size=5, stride=2, dropout=dropout * 0.5),
+            ResConvBlock1d(64, 96, kernel_size=5, stride=2, dropout=dropout * 0.6),
+            ResConvBlock1d(96, 128, kernel_size=3, stride=2, dropout=dropout * 0.6),
+        )
+        self.epoch_proj = nn.Sequential(
+            nn.Linear(256, d_model),
+            nn.LayerNorm(d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.tcn = nn.Sequential(
+            *[
+                CausalTCNBlockStrict(d_model, kernel_size=kernel_size, dilation=d, dropout=dropout)
+                for d in self.dilations
+            ]
+        )
+        self.head = nn.Sequential(
+            nn.LayerNorm(d_model),
+            nn.Dropout(dropout),
+            nn.Linear(d_model, num_classes),
+        )
+
+    def encode_epochs(self, x_flat: torch.Tensor) -> torch.Tensor:
+        h = self.epoch_enc(x_flat)           # (N, 128, 60)
+        h_avg = h.mean(dim=-1)
+        h_max = h.amax(dim=-1)
+        return self.epoch_proj(torch.cat([h_avg, h_max], dim=-1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, t, c, sig_len = x.shape
+        x_flat = x.reshape(bsz * t, c, sig_len)
+        emb = self.encode_epochs(x_flat).reshape(bsz, t, self.d_model)
+        h = self.tcn(emb.transpose(1, 2)).transpose(1, 2)
+        return self.head(h)
+
+
+# ---------------------------------------------------------------------------
+# Model 2: STFT_UNet_BVP_ACC (2D STFT Spectrogram U-Net, non-causal)
+# ---------------------------------------------------------------------------
+
+
+class DoubleConv2d(nn.Module):
+    def __init__(self, in_ch: int, out_ch: int, dropout: float = 0.15) -> None:
+        super().__init__()
+        g = 8 if out_ch % 8 == 0 else 4
+        self.net = nn.Sequential(
+            nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(g, out_ch),
+            nn.GELU(),
+            nn.Dropout2d(dropout),
+            nn.Conv2d(out_ch, out_ch, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(g, out_ch),
+            nn.GELU(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
+
+class STFTUNet2D(nn.Module):
+    """Non-causal 2D STFT Spectrogram U-Net over whole-night (F, T_ep).
+
+    Computes log-magnitude STFT per epoch (n_fft=256, hop=64 -> 129 bins pooled
+    to F=64 covering full 0..32 Hz Nyquist), summarizes intra-epoch [mean, std]
+    to (B, 2*C, 64, T_ep), and applies a 3-level 2D U-Net across (F, T_ep).
+    """
+
+    is_causal: bool = False
+    decision_delay_sec: int | str = "whole_night"
+
+    def __init__(
+        self,
+        in_channels: int = 4,
+        num_classes: int = 4,
+        n_fft: int = 256,
+        hop_length: int = 64,
+        n_freq_bins: int = 64,
+        base_ch: int = 32,
+        dropout: float = 0.25,
+    ) -> None:
+        super().__init__()
+        self.in_channels = in_channels
+        self.n_fft = n_fft
+        self.hop_length = hop_length
+        self.n_freq_bins = n_freq_bins
+        self.register_buffer("hann_window", torch.hann_window(n_fft), persistent=False)
+
+        spec_ch = in_channels * 2  # [mean, std] across intra-epoch STFT frames
+        self.enc1 = DoubleConv2d(spec_ch, base_ch, dropout=dropout * 0.4)
+        self.enc2 = DoubleConv2d(base_ch, base_ch * 2, dropout=dropout * 0.5)
+        self.enc3 = DoubleConv2d(base_ch * 2, base_ch * 3, dropout=dropout * 0.6)
+        self.bottleneck = DoubleConv2d(base_ch * 3, base_ch * 4, dropout=dropout * 0.7)
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.dec3 = DoubleConv2d(base_ch * 4 + base_ch * 3, base_ch * 3, dropout=dropout * 0.6)
+        self.dec2 = DoubleConv2d(base_ch * 3 + base_ch * 2, base_ch * 2, dropout=dropout * 0.5)
+        self.dec1 = DoubleConv2d(base_ch * 2 + base_ch, base_ch + 16, dropout=dropout * 0.4)
+        out_ch = base_ch + 16
+        self.head = nn.Sequential(
+            nn.LayerNorm(out_ch * 2),
+            nn.Dropout(dropout),
+            nn.Linear(out_ch * 2, num_classes),
+        )
+
+    def _compute_spectrogram(self, x: torch.Tensor) -> torch.Tensor:
+        """Convert (B, T, C, L) raw waveform -> (B, 2*C, 64, T) log-STFT tensor."""
+        bsz, t, c, sig_len = x.shape
+        x_flat = x.reshape(bsz * t, c, sig_len).reshape(bsz * t * c, sig_len).float()
+        stft = torch.stft(
+            x_flat,
+            n_fft=self.n_fft,
+            hop_length=self.hop_length,
+            win_length=self.n_fft,
+            window=self.hann_window.float(),
+            return_complex=True,
+            center=True,
+        )  # (B*T*C, 129, T_frames)
+        mag = torch.log1p(torch.abs(stft[:, :128, :]))  # (B*T*C, 128, T_frames)
+        mag = mag.reshape(bsz * t * c, self.n_freq_bins, 2, mag.shape[-1]).mean(dim=2)  # (B*T*C, 64, T_frames)
+        sp_mean = mag.mean(dim=-1)  # (B*T*C, 64)
+        sp_std = mag.std(dim=-1)    # (B*T*C, 64)
+        feat = torch.cat([sp_mean.reshape(bsz, t, c, self.n_freq_bins), sp_std.reshape(bsz, t, c, self.n_freq_bins)], dim=2)
+        return feat.permute(0, 2, 3, 1).contiguous()  # (B, 2*C, 64, T)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        spec = self._compute_spectrogram(x)
+        spec = spec.to(dtype=next(self.enc1.parameters()).dtype)
+        _, _, _, t_orig = spec.shape
+        mult = 8
+        pad_t = (mult - (t_orig % mult)) % mult
+        if pad_t > 0:
+            spec = F.pad(spec, (0, pad_t, 0, 0))
+
+        e1 = self.enc1(spec)
+        e2 = self.enc2(self.pool(e1))
+        e3 = self.enc3(self.pool(e2))
+        b = self.bottleneck(self.pool(e3))
+
+        d3 = F.interpolate(b, size=e3.shape[2:], mode="bilinear", align_corners=False)
+        d3 = self.dec3(torch.cat([d3, e3], dim=1))
+        d2 = F.interpolate(d3, size=e2.shape[2:], mode="bilinear", align_corners=False)
+        d2 = self.dec2(torch.cat([d2, e2], dim=1))
+        d1 = F.interpolate(d2, size=e1.shape[2:], mode="bilinear", align_corners=False)
+        d1 = self.dec1(torch.cat([d1, e1], dim=1))
+
+        d1 = d1[:, :, :, :t_orig]  # (B, out_ch, 64, T_orig)
+        f_mean = d1.mean(dim=2)
+        f_max = d1.amax(dim=2)
+        seq = torch.cat([f_mean, f_max], dim=1).transpose(1, 2)  # (B, T_orig, 2*out_ch)
+        return self.head(seq)
+
+
+def build_model(model_name: str, *, dropout: float = 0.25) -> tuple[nn.Module, tuple[int, ...], bool]:
+    if model_name == "SleepPPGNet_Causal_BVP":
+        return SleepPPGNetCausal(in_channels=1, dropout=dropout), (0,), False
+    if model_name == "SleepPPGNet_Causal_BVP_ACC":
+        return SleepPPGNetCausal(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
+    if model_name == "STFT_UNet_BVP_ACC":
+        return STFTUNet2D(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
+    raise ValueError(f"Unknown model: {model_name}")
+
+
+# ---------------------------------------------------------------------------
+# Strict Causality Self-Test
+# ---------------------------------------------------------------------------
+
+
+@torch.no_grad()
+def verify_causality_all(device: torch.device, *, atol: float = 1e-4) -> dict[str, Any]:
+    """Perturb future epochs t+1..T in fp32 eval mode and verify strict causality."""
+    seed_everything(123)
+    t_len = 24
+    cut = 10
+    results: dict[str, Any] = {}
+    for mname in MODEL_CHOICES:
+        model, ch_idx, _ = build_model(mname, dropout=0.0)
+        model = model.to(device=device, dtype=torch.float32).eval()
+        c = len(ch_idx)
+        x1 = torch.randn((1, t_len, c, 1920), device=device, dtype=torch.float32)
+        x2 = x1.clone()
+        x2[:, cut + 1 :, :, :] += torch.randn_like(x2[:, cut + 1 :, :, :]) * 5.0
+        y1 = model(x1)
+        y2 = model(x2)
+        diff_past = float((y1[:, : cut + 1, :] - y2[:, : cut + 1, :]).abs().max().item())
+        diff_future = float((y1[:, cut + 1 :, :] - y2[:, cut + 1 :, :]).abs().max().item())
+        if model.is_causal:
+            passed = diff_past <= atol
+        else:
+            passed = diff_past > atol
+        results[mname] = {
+            "is_causal": bool(model.is_causal),
+            "decision_delay_sec": model.decision_delay_sec,
+            "max_abs_diff_past_le_t": round(diff_past, 8),
+            "max_abs_diff_future_gt_t": round(diff_future, 6),
+            "atol": atol,
+            "status": "PASS" if passed else "FAIL",
+        }
+        if not passed:
+            raise AssertionError(f"Causality check FAILED for {mname}: {results[mname]}")
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Analytical FLOPs/MACs, MCU Flash/SRAM & 5-Component Energy Calculator
+# ---------------------------------------------------------------------------
+
+
+@torch.no_grad()
+def profile_model_macs_per_epoch(model_name: str) -> dict[str, Any]:
+    """Measure exact per-epoch MACs via forward hooks (fp32 CPU)."""
+    model, ch_idx, _ = build_model(model_name, dropout=0.0)
+    model.eval()
+    c = len(ch_idx)
+    t_eval = 1 if model.is_causal else 960
+    if not model.is_causal:
+        # Use T=64 (divisible by 8) and divide by T to avoid unnecessary CPU RAM
+        t_eval = 64
+
+    macs_by_type: dict[str, int] = {"conv1d": 0, "conv2d": 0, "linear": 0}
+    handles = []
+
+    def _hook(mod: nn.Module, inp: tuple[Any, ...], out: Any) -> None:
+        if isinstance(mod, nn.Conv1d):
+            x = inp[0]
+            out_t = out.shape[-1]
+            m = x.shape[0] * mod.out_channels * out_t * (mod.in_channels // mod.groups) * mod.kernel_size[0]
+            macs_by_type["conv1d"] += int(m)
+        elif isinstance(mod, nn.Conv2d):
+            x = inp[0]
+            out_h, out_w = out.shape[-2], out.shape[-1]
+            m = (
+                x.shape[0]
+                * mod.out_channels
+                * out_h
+                * out_w
+                * (mod.in_channels // mod.groups)
+                * mod.kernel_size[0]
+                * mod.kernel_size[1]
+            )
+            macs_by_type["conv2d"] += int(m)
+        elif isinstance(mod, nn.Linear):
+            x = inp[0]
+            n_vecs = int(x.numel() // x.shape[-1])
+            macs_by_type["linear"] += int(n_vecs * mod.in_features * mod.out_features)
+
+    for m in model.modules():
+        if isinstance(m, (nn.Conv1d, nn.Conv2d, nn.Linear)):
+            handles.append(m.register_forward_hook(_hook))
+
+    dummy = torch.zeros((1, t_eval, c, 1920), dtype=torch.float32)
+    _ = model(dummy)
+    for h in handles:
+        h.remove()
+
+    total_macs = sum(macs_by_type.values())
+    macs_per_ep = int(round(total_macs / float(t_eval)))
+    n_params = int(sum(p.numel() for p in model.parameters()))
+    return {
+        "model_name": model_name,
+        "in_channels": c,
+        "is_causal": bool(model.is_causal),
+        "decision_delay_sec": model.decision_delay_sec,
+        "param_count": n_params,
+        "macs_per_epoch": macs_per_ep,
+        "flops_per_epoch": int(2 * macs_per_ep),
+        "macs_breakdown_per_epoch": {k: int(round(v / float(t_eval))) for k, v in macs_by_type.items()},
+    }
+
+
+def compute_energy_and_mcu_footprint(
+    model_name: str,
+    energy_const: dict[str, Any],
+    *,
+    typical_night_epochs: int = 960,
+) -> dict[str, Any]:
+    """Exact Phase 3A-5A compatible raw-signal energy & MCU footprint report."""
+    prof_macs = profile_model_macs_per_epoch(model_name)
+    n_params = prof_macs["param_count"]
+    macs = prof_macs["macs_per_epoch"]
+    flops = prof_macs["flops_per_epoch"]
+
+    # Model weight Flash (INT8 adds conservative 256 B scale/bias metadata)
+    flash_fp32_model = n_params * 4
+    flash_int8_model = n_params * 1 + 256
+
+    # Peak activation SRAM estimate
+    if model_name in ("SleepPPGNet_Causal_BVP", "SleepPPGNet_Causal_BVP_ACC"):
+        in_ch = 1 if model_name == "SleepPPGNet_Causal_BVP" else 4
+        # Raw 1-epoch input buffer + stem output + TCN causal ring buffer
+        raw_buf_elems = in_ch * 1920
+        stem_peak_elems = 48 * 960  # Stage 1 activation peak
+        ring_frames = sum(2 * (3 - 1) * d for d in (1, 2, 4, 8, 16))  # 124 frames
+        ring_elems = ring_frames * 128
+        act_elems = raw_buf_elems + stem_peak_elems + ring_elems
+        buffering_note = f"1-ep raw ({in_ch}x1920) + ResConv peak + causal ring buffer ({ring_frames}x128)"
+    else:
+        # Whole-night 2D spectrogram + U-Net encoder skip tensors
+        t = int(typical_night_epochs)
+        spec_elems = 8 * 64 * t
+        enc_skip_elems = (32 * 64 * t) + (64 * 32 * (t // 2)) + (96 * 16 * (t // 4))
+        act_elems = spec_elems + enc_skip_elems
+        buffering_note = f"whole-night 2D STFT spectrogram + U-Net skips (T={t} ep)"
+
+    sram_fp32_act = int(act_elems * 4)
+    sram_int8_act = int(act_elems * 1)
+
+    # MCU Fit Checks (nRF52840 + Apollo4 datasheet 2752 KB + conservative Apollo4 1 MB check)
+    mcus = energy_const["mcu_profiles"]
+    fit_checks: dict[str, Any] = {}
+    for pname in ("nrf52840", "apollo4"):
+        p = mcus[pname]
+        base_flash = float(p["firmware_base_flash_kb"]) * 1024.0
+        limit_flash = float(p["flash_kb"]) * 1024.0
+        base_sram = float(p["rtos_ble_sram_kb"]) * 1024.0
+        work_sram = float(p["working_memory_sram_kb"]) * 1024.0
+        limit_sram = float(p["sram_kb"]) * 1024.0
+        avail_flash = max(limit_flash - base_flash, 1.0)
+
+        entry: dict[str, Any] = {
+            "flash_limit_bytes": int(limit_flash),
+            "sram_limit_bytes": int(limit_sram),
+            "firmware_base_flash_bytes": int(base_flash),
+        }
+        for prec, mf, ma in (("int8", flash_int8_model, sram_int8_act), ("fp32", flash_fp32_model, sram_fp32_act)):
+            tf = base_flash + mf
+            ts = base_sram + work_sram + ma
+            row = {
+                "model_flash_bytes": int(mf),
+                "total_flash_bytes": int(tf),
+                "flash_util_total_pct": round(100.0 * tf / limit_flash, 2),
+                "flash_util_avail_pct": round(100.0 * mf / avail_flash, 2),
+                "act_sram_bytes": int(ma),
+                "total_sram_bytes": int(ts),
+                "sram_util_pct": round(100.0 * ts / limit_sram, 2),
+                "pass_flash": bool(tf <= limit_flash),
+                "pass_sram": bool(ts <= limit_sram),
+                "status": "PASS" if (tf <= limit_flash and ts <= limit_sram) else "FAIL",
+            }
+            if pname == "apollo4":
+                lim_1mb = float(p.get("conservative_sram_check_kb", 1024.0)) * 1024.0
+                row["sram_util_1mb_pct"] = round(100.0 * ts / lim_1mb, 2)
+                row["pass_sram_1mb"] = bool(ts <= lim_1mb)
+                row["status_1mb_sram"] = "PASS" if (tf <= limit_flash and ts <= lim_1mb) else "FAIL"
+            entry[prec] = row
+        fit_checks[pname] = entry
+
+    # Exact raw-signal 5-component energy anatomy (nRF52840 primary basis)
+    nrf = mcus["nrf52840"]
+    eps_op_mj = float(nrf["eps_op_pj"]) * 1e-9  # pJ -> mJ
+    sensors = energy_const["sensors_mj_per_epoch"]
+    ppg_mj = float(sensors["PPG_total_mj"])
+    acc_mj = 0.0 if model_name == "SleepPPGNet_Causal_BVP" else float(sensors["ACC_mj"])
+    idle_mj = float(energy_const["idle_mj_per_epoch"]["nrf52840"])
+
+    # STFT FFT DSP ops for Model 2 ONLY (raw-signal models do NOT bill 13 handcrafted DSP nodes!)
+    if model_name == "STFT_UNet_BVP_ACC":
+        # 4 channels, 31 frames per 30 s epoch (n_fft=256, hop=64), real FFT ~ 2.5*N*log2(N)
+        stft_ops_per_ep = int(4 * 31 * (2.5 * 256 * 8))  # 634,880 ops
+        stft_dsp_mj = float(stft_ops_per_ep) * eps_op_mj
+    else:
+        stft_ops_per_ep = 0
+        stft_dsp_mj = 0.0
+
+    clf_mj = float(flops) * eps_op_mj
+    total_mj = ppg_mj + acc_mj + stft_dsp_mj + clf_mj + idle_mj
+
+    epoch_sec = float(energy_const["timing"]["epoch_sec"])
+    epochs_per_night = float(energy_const["timing"]["epochs_per_night"])
+    batt_j = float(energy_const["battery"]["energy_j"])
+    e_night_j = (total_mj * epochs_per_night) / 1000.0
+    nights_by_floor = {}
+    for uw in energy_const["platform_power_floors_uw"]:
+        extra_mj_ep = (float(uw) / 1000.0) * epoch_sec
+        e_j = ((total_mj + extra_mj_ep) * epochs_per_night) / 1000.0
+        nights_by_floor[f"plus_{int(uw)}uw"] = round(batt_j / e_j, 3)
+
+    # Latency estimate on nRF52840 (64 MHz, 1.5 cycles/op)
+    total_cycles = float(flops + stft_ops_per_ep) * float(nrf["cycles_per_op"])
+    latency_ms = total_cycles / (float(nrf["clock_mhz"]) * 1000.0)
+
+    return {
+        **prof_macs,
+        "model_flash_int8_bytes": int(flash_int8_model),
+        "model_flash_fp32_bytes": int(flash_fp32_model),
+        "act_sram_int8_bytes": int(sram_int8_act),
+        "act_sram_fp32_bytes": int(sram_fp32_act),
+        "buffering_note": buffering_note,
+        "stft_dsp_ops_per_epoch": stft_ops_per_ep,
+        "est_epoch_latency_ms_nrf52840": round(latency_ms, 3),
+        "mcu_fit_checks": fit_checks,
+        "energy_anatomy_mj_per_epoch": {
+            "optical_ppg_led_afe_mj": round(ppg_mj, 6),
+            "low_power_sensors_mj": round(acc_mj, 6),
+            "shared_dsp_mj": round(stft_dsp_mj, 6),
+            "marginal_features_mj": 0.0,
+            "classifier_inference_mj": round(clf_mj, 6),
+            "idle_mj": round(idle_mj, 6),
+            "total_mj_per_epoch": round(total_mj, 6),
+            "energy_j_per_night": round(e_night_j, 4),
+            "projected_battery_nights": nights_by_floor,
+            "eps_op_pj": float(nrf["eps_op_pj"]),
+            "mcu_basis": "nrf52840",
+            "estimate_stamp": energy_const["estimate_stamp"],
+            "board_measurement_status": energy_const["board_measurement_status"],
+            "billing_note": "Raw-signal baseline: bills ONLY active raw sensors (no EDA/TEMP, no 13 handcrafted DSP nodes).",
+        },
+        "comparison_phase4b_lgbm_cascade": energy_const["phase4b_lgbm_cascade_anchor"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Training & evaluation helpers
+# ---------------------------------------------------------------------------
+
+
+def make_lr_scheduler(optimizer: torch.optim.Optimizer, epochs: int) -> torch.optim.lr_scheduler.LambdaLR:
+    warmup_ep = max(1, int(round(0.05 * epochs)))
+
+    def _lr_lambda(ep_idx: int) -> float:
+        if ep_idx < warmup_ep:
+            return float(ep_idx + 1) / float(warmup_ep)
+        progress = float(ep_idx - warmup_ep) / max(1.0, float(epochs - warmup_ep))
+        return max(0.02, 0.5 * (1.0 + math.cos(math.pi * progress)))
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
+
+
+@torch.no_grad()
+def predict_loader(
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    use_amp: bool,
+) -> dict[str, Any]:
+    model.eval()
+    logits_all: list[np.ndarray] = []
+    y4_all: list[np.ndarray] = []
+    y3_all: list[np.ndarray] = []
+    y5_all: list[np.ndarray] = []
+    sids_all: list[np.ndarray] = []
+    ep_all: list[np.ndarray] = []
+    loss_sum = 0.0
+    n_tok = 0
+
+    for batch in loader:
+        x = batch["x"].to(device, non_blocking=True)
+        y = batch["y4"].to(device, non_blocking=True)
+        mask = batch["mask"].to(device, non_blocking=True)
+        with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
+            logits = model(x)
+            loss = F.cross_entropy(
+                logits.reshape(-1, logits.shape[-1]),
+                y.reshape(-1),
+                ignore_index=IGNORE_INDEX,
+                reduction="sum",
+            )
+        n_b = int(mask.sum().item())
+        loss_sum += float(loss.item())
+        n_tok += n_b
+
+        logits_cpu = logits.float().cpu().numpy()
+        lengths = batch["lengths"].numpy()
+        for i in range(len(lengths)):
+            t = int(lengths[i])
+            sid = str(batch["subject_ids"][i])
+            logits_all.append(logits_cpu[i, :t])
+            y4_all.append(batch["y4"][i, :t].numpy().astype(np.int8))
+            y3_all.append(batch["y3"][i].astype(np.int8))
+            y5_all.append(batch["y5"][i].astype(np.int8))
+            ep_all.append(batch["epoch_idx"][i].astype(np.int32))
+            sids_all.append(np.full(t, sid, dtype=object))
+
+    logits_cat = np.concatenate(logits_all, axis=0)
+    y4_cat = np.concatenate(y4_all, axis=0)
+    y3_cat = np.concatenate(y3_all, axis=0)
+    y5_cat = np.concatenate(y5_all, axis=0)
+    ep_cat = np.concatenate(ep_all, axis=0)
+    sid_cat = np.concatenate(sids_all, axis=0)
+    preds = np.argmax(logits_cat, axis=1)
+
+    # Subject-wise 4-class kappa for leak-free early stopping
+    subj_kappas: list[float] = []
+    for sid in np.unique(sid_cat):
+        m = sid_cat == sid
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.filterwarnings("ignore")
+            k = float(cohen_kappa_score(y4_cat[m], preds[m], labels=[0, 1, 2, 3]))
+        if math.isfinite(k):
+            subj_kappas.append(k)
+    subj_k4 = float(np.mean(subj_kappas)) if subj_kappas else float(cohen_kappa_score(y4_cat, preds, labels=[0, 1, 2, 3]))
+
+    return {
+        "loss": loss_sum / max(n_tok, 1),
+        "subj_k4": subj_k4,
+        "logits": logits_cat,
+        "y4": y4_cat,
+        "y3": y3_cat,
+        "y5": y5_cat,
+        "epoch_idx": ep_cat,
+        "subject_id": sid_cat,
+    }
+
+
+def load_raw_bundle(
+    npz_path: Path,
+    *,
+    expected_sha256: str | None,
+    skip_sha256: bool,
+    smoke_test: bool,
+    limit_subjects: int | None,
+) -> dict[str, Any]:
+    if not npz_path.is_file():
+        raise FileNotFoundError(f"Raw tensor archive not found: {npz_path}")
+    actual_sha = sha256_file(npz_path)
+    if not skip_sha256 and expected_sha256:
+        if actual_sha != expected_sha256:
+            raise AssertionError(f"SHA256 mismatch! expected={expected_sha256}, actual={actual_sha}")
+
+    print(f"[{_ts()}] Loading {npz_path.name} (sha256={actual_sha[:16]}... OK)", flush=True)
+    with np.load(npz_path, allow_pickle=False) as z:
+        signals = z["signals"]
+        y4 = z["y4"]
+        y3 = z["y3"]
+        y5 = z["y5"]
+        epoch_idx = z["epoch_idx"]
+        subject_id = z["subject_id"]
+        outer_fold = z["outer_fold"]
+
+    sids_str = np.asarray([str(s).upper() for s in subject_id], dtype=object)
+    uniq_sids = sorted(set(sids_str.tolist()))
+    if not smoke_test and limit_subjects is None:
+        if len(uniq_sids) != EXPECTED_FULL_SUBJECTS or signals.shape[0] != EXPECTED_FULL_EPOCHS:
+            raise AssertionError(
+                f"Expected {EXPECTED_FULL_SUBJECTS} subj / {EXPECTED_FULL_EPOCHS} ep, "
+                f"got {len(uniq_sids)} subj / {signals.shape[0]} ep"
+            )
+    if limit_subjects is not None:
+        keep_set = set(uniq_sids[: max(1, int(limit_subjects))])
+        m = np.asarray([s in keep_set for s in sids_str], dtype=bool)
+        signals = signals[m]
+        y4, y3, y5 = y4[m], y3[m], y5[m]
+        epoch_idx = epoch_idx[m]
+        sids_str = sids_str[m]
+        outer_fold = outer_fold[m]
+        uniq_sids = sorted(keep_set)
+
+    # Build per-subject contiguous chronological arrays (raw f16 kept compact in RAM)
+    subj_records: dict[str, dict[str, Any]] = {}
+    for sid in uniq_sids:
+        idx = np.flatnonzero(sids_str == sid)
+        order = np.argsort(epoch_idx[idx])
+        idx = idx[order]
+        subj_records[sid] = {
+            "subject_id": sid,
+            "outer_fold": int(outer_fold[idx[0]]),
+            "raw_f16": signals[idx],
+            "y4": y4[idx].astype(np.int64),
+            "y3": y3[idx].astype(np.int64),
+            "y5": y5[idx].astype(np.int64),
+            "epoch_idx": epoch_idx[idx].astype(np.int64),
+        }
+
+    return {
+        "sha256": actual_sha,
+        "n_subjects": len(uniq_sids),
+        "n_epochs": int(signals.shape[0]),
+        "unique_subjects": uniq_sids,
+        "unique_folds": sorted({subj_records[s]["outer_fold"] for s in uniq_sids}),
+        "subj_records": subj_records,
+    }
+
+
+def prepare_standardized_nights(
+    subj_records: dict[str, dict[str, Any]],
+    sids: list[str],
+    *,
+    causal: bool,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for sid in sids:
+        rec = subj_records[sid]
+        x_norm = (
+            standardize_subject_causal(rec["raw_f16"])
+            if causal
+            else standardize_subject_whole_night(rec["raw_f16"])
+        )
+        out.append(
+            {
+                "subject_id": sid,
+                "x": x_norm,
+                "y4": rec["y4"],
+                "y3": rec["y3"],
+                "y5": rec["y5"],
+                "epoch_idx": rec["epoch_idx"],
+            }
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Main training loop across models & frozen 5 outer folds
+# ---------------------------------------------------------------------------
+
+
+def train_one_model_fold(
+    model_name: str,
+    fold_idx: int,
+    n_folds: int,
+    tr_nights: list[dict[str, Any]],
+    va_nights: list[dict[str, Any]],
+    te_nights: list[dict[str, Any]],
+    *,
+    device: torch.device,
+    use_amp: bool,
+    epochs: int,
+    batch_size: int,
+    lr: float,
+    weight_decay: float,
+    dropout: float,
+    label_smoothing: float,
+    patience: int,
+    num_workers: int,
+    seed: int,
+) -> dict[str, Any]:
+    seed_everything(seed + fold_idx * 17)
+    model, ch_idx, has_acc = build_model(model_name, dropout=dropout)
+    model = model.to(device)
+
+    tr_ds = RawNightDataset(tr_nights, channel_indices=ch_idx, augment=True, has_acc=has_acc)
+    tr_eval_ds = RawNightDataset(tr_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
+    va_ds = RawNightDataset(va_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
+    te_ds = RawNightDataset(te_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
+
+    tr_loader = DataLoader(
+        tr_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+    tr_eval_loader = DataLoader(
+        tr_eval_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+    va_loader = DataLoader(
+        va_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+    te_loader = DataLoader(
+        te_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    scheduler = make_lr_scheduler(optimizer, epochs)
+
+    best_k4 = -1e9
+    best_ep = 1
+    best_val_loss = float("inf")
+    best_state: dict[str, torch.Tensor] | None = None
+    no_imp = 0
+    t_fold = time.monotonic()
+
+    for ep in range(1, epochs + 1):
+        model.train()
+        tr_loss_sum = 0.0
+        tr_tok = 0
+        t_ep = time.monotonic()
+        last_hb = t_ep
+
+        for step, batch in enumerate(tr_loader, start=1):
+            x = batch["x"].to(device, non_blocking=True)
+            y = batch["y4"].to(device, non_blocking=True)
+            mask = batch["mask"].to(device, non_blocking=True)
+
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
+                logits = model(x)
+                loss = F.cross_entropy(
+                    logits.reshape(-1, logits.shape[-1]),
+                    y.reshape(-1),
+                    ignore_index=IGNORE_INDEX,
+                    label_smoothing=label_smoothing,
+                )
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
+
+            n_b = int(mask.sum().item())
+            tr_loss_sum += float(loss.item()) * n_b
+            tr_tok += n_b
+
+            now = time.monotonic()
+            if (now - last_hb) >= 15.0:
+                print(
+                    f"[{_ts()}] [{model_name} F{fold_idx + 1}/{n_folds}] "
+                    f"ep {ep}/{epochs} step {step}/{len(tr_loader)} | "
+                    f"tr_loss={tr_loss_sum / max(tr_tok, 1):.3f} | "
+                    f"vram={peak_vram_mb(device):.0f}MB",
+                    flush=True,
+                )
+                last_hb = now
+
+        scheduler.step()
+        tr_loss = tr_loss_sum / max(tr_tok, 1)
+        va_res = predict_loader(model, va_loader, device, use_amp)
+        val_k4 = va_res["subj_k4"]
+
+        if val_k4 > best_k4 + 1e-5:
+            best_k4 = val_k4
+            best_ep = ep
+            best_val_loss = va_res["loss"]
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            no_imp = 0
+        else:
+            no_imp += 1
+
+        elapsed = time.monotonic() - t_fold
+        eta = (elapsed / ep) * (epochs - ep)
+        print(
+            f"[{_ts()}] [{model_name} F{fold_idx + 1}/{n_folds}] "
+            f"ep {ep}/{epochs} | tr_loss={tr_loss:.3f} | val_k4={val_k4:.3f} | "
+            f"best={best_k4:.3f} | vram={peak_vram_mb(device):.0f}MB | "
+            f"elapsed={_fmt_dur(elapsed)} | ETA={_fmt_dur(eta)}",
+            flush=True,
+        )
+
+        if no_imp >= patience:
+            print(
+                f"[{_ts()}] [{model_name} F{fold_idx + 1}/{n_folds}] "
+                f"Early stop at ep {ep} (best_ep={best_ep}, best_val_k4={best_k4:.4f})",
+                flush=True,
+            )
+            break
+
+    assert best_state is not None
+    model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
+
+    # Evaluate train (for train-vs-val gap transparency), inner val (for temp scaling), and outer test
+    tr_best = predict_loader(model, tr_eval_loader, device, use_amp)
+    va_best = predict_loader(model, va_loader, device, use_amp)
+    temp = fit_temperature_scaling_logits(va_best["logits"], va_best["y4"])
+    te_best = predict_loader(model, te_loader, device, use_amp)
+
+    probs_raw = softmax(te_best["logits"].astype(np.float64), axis=1)
+    probs_cal = apply_temperature_scaling_logits(te_best["logits"], temp)
+
+    return {
+        "model_name": model_name,
+        "outer_fold": int(fold_idx),
+        "best_epoch": int(best_ep),
+        "temperature": round(float(temp), 5),
+        "diagnostics": {
+            "best_epoch": int(best_ep),
+            "train_loss_at_best": round(float(tr_best["loss"]), 5),
+            "val_loss_at_best": round(float(va_best["loss"]), 5),
+            "train_val_loss_gap": round(float(va_best["loss"] - tr_best["loss"]), 5),
+            "train_subj_k4_at_best": round(float(tr_best["subj_k4"]), 5),
+            "val_subj_k4_at_best": round(float(va_best["subj_k4"]), 5),
+            "train_val_k4_gap": round(float(tr_best["subj_k4"] - va_best["subj_k4"]), 5),
+            "fold_wall_sec": round(time.monotonic() - t_fold, 2),
+        },
+        "model_state": best_state,
+        "test_subject_id": te_best["subject_id"],
+        "test_epoch_idx": te_best["epoch_idx"],
+        "test_y4": te_best["y4"],
+        "test_y3": te_best["y3"],
+        "test_y5": te_best["y5"],
+        "test_probs_raw": probs_raw.astype(np.float32),
+        "test_probs_cal": probs_cal.astype(np.float32),
+    }
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="train_raw_sota.py",
+        description="Standalone DGX A100 Phase 5B raw-signal & spectrogram SOTA baselines.",
+    )
+    p.add_argument("--npz-path", type=Path, default=Path("/workspace/SleepEnergyMO/data/dreamt_raw_64hz_f16.npz"))
+    p.add_argument("--energy-constants", type=Path, default=Path(__file__).resolve().parent / "energy_constants.json")
+    p.add_argument("--out-dir", type=Path, default=Path("/workspace/SleepEnergyMO/results"))
+    p.add_argument("--log-dir", type=Path, default=Path("/workspace/SleepEnergyMO/logs"))
+    p.add_argument("--models", nargs="+", default=list(MODEL_CHOICES), choices=list(MODEL_CHOICES))
+    p.add_argument("--epochs", type=int, default=50)
+    p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--weight-decay", type=float, default=1e-2)
+    p.add_argument("--dropout", type=float, default=0.25)
+    p.add_argument("--label-smoothing", type=float, default=0.03)
+    p.add_argument("--patience", type=int, default=12)
+    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--folds", type=int, default=None, help="Limit outer folds (smoke test).")
+    p.add_argument("--subjects", type=int, default=None, help="Limit subjects (smoke test).")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--expected-sha256", type=str, default=EXPECTED_SHA256)
+    p.add_argument("--skip-sha256", action="store_true")
+    p.add_argument("--verify-causality", action="store_true")
+    p.add_argument("--smoke-test", action="store_true")
+    p.add_argument("--force", action="store_true", help="Ignore existing fold checkpoints.")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    t0 = time.monotonic()
+    args = _build_parser().parse_args(argv)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    args.log_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = args.out_dir / "checkpoints"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    seed_everything(args.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_amp = device.type == "cuda"
+    print(
+        f"[{_ts()}] Phase 5B train_raw_sota | device={device} | amp_bf16={use_amp} | "
+        f"models={args.models} | epochs={args.epochs} | smoke={args.smoke_test}",
+        flush=True,
+    )
+    if device.type == "cuda":
+        props = torch.cuda.get_device_properties(device)
+        print(
+            f"[{_ts()}] GPU: {props.name} | total_vram={props.total_memory / (1024**2):.0f} MB",
+            flush=True,
+        )
+
+    causality_report: dict[str, Any] | None = None
+    if args.verify_causality or args.smoke_test:
+        print(f"[{_ts()}] Running strict causality self-test (atol=1e-4)...", flush=True)
+        causality_report = verify_causality_all(device, atol=1e-4)
+        for mname, cres in causality_report.items():
+            print(
+                f"[{_ts()}]   causality {mname}: {cres['status']} "
+                f"(past_diff={cres['max_abs_diff_past_le_t']}, future_diff={cres['max_abs_diff_future_gt_t']})",
+                flush=True,
+            )
+
+    energy_const = json.loads(args.energy_constants.read_text(encoding="utf-8"))
+    bundle = load_raw_bundle(
+        args.npz_path,
+        expected_sha256=args.expected_sha256,
+        skip_sha256=args.skip_sha256,
+        smoke_test=args.smoke_test,
+        limit_subjects=args.subjects,
+    )
+    subj_records = bundle["subj_records"]
+    all_sids = bundle["unique_subjects"]
+    folds = bundle["unique_folds"]
+    if args.folds is not None:
+        folds = folds[: max(1, int(args.folds))]
+
+    print(
+        f"[{_ts()}] Data verified: {bundle['n_subjects']} subjects, {bundle['n_epochs']} epochs, "
+        f"folds={folds}",
+        flush=True,
+    )
+
+    # Pre-profile exact FLOPs/MACs, Flash/SRAM & raw-signal energy anatomy
+    flops_report: dict[str, Any] = {
+        "schema_version": "phase5b_flops_v1",
+        "estimate_stamp": energy_const["estimate_stamp"],
+        "board_measurement_status": energy_const["board_measurement_status"],
+        "models": {},
+    }
+    for mname in args.models:
+        fp = compute_energy_and_mcu_footprint(mname, energy_const)
+        flops_report["models"][mname] = fp
+        print(
+            f"[{_ts()}] Profile {mname}: params={fp['param_count']:,} | macs/ep={fp['macs_per_epoch']:,} | "
+            f"total={fp['energy_anatomy_mj_per_epoch']['total_mj_per_epoch']:.3f} mJ/ep | "
+            f"nRF52840(INT8)={fp['mcu_fit_checks']['nrf52840']['int8']['status']} | "
+            f"Apollo4(INT8)={fp['mcu_fit_checks']['apollo4']['int8']['status']}",
+            flush=True,
+        )
+    atomic_save_json(flops_report, args.out_dir / "flops_dgx.json")
+
+    # Precompute causal & non-causal standardized subject arrays ONCE
+    print(f"[{_ts()}] Standardizing subjects (causal online vs. whole-night)...", flush=True)
+    need_causal = any(m != "STFT_UNet_BVP_ACC" for m in args.models)
+    need_noncausal = any(m == "STFT_UNet_BVP_ACC" for m in args.models)
+    nights_causal = prepare_standardized_nights(subj_records, all_sids, causal=True) if need_causal else []
+    nights_noncausal = prepare_standardized_nights(subj_records, all_sids, causal=False) if need_noncausal else []
+    map_causal = {r["subject_id"]: r for r in nights_causal}
+    map_noncausal = {r["subject_id"]: r for r in nights_noncausal}
+
+    metrics_models: dict[str, Any] = {}
+    oof_master_df: pd.DataFrame | None = None
+
+    for mname in args.models:
+        is_causal = mname != "STFT_UNet_BVP_ACC"
+        n_map = map_causal if is_causal else map_noncausal
+        fold_diags: list[dict[str, Any]] = []
+        fold_temps: list[float] = []
+        chunks_sid, chunks_ep, chunks_fold = [], [], []
+        chunks_y4, chunks_y3, chunks_y5 = [], [], []
+        chunks_pr, chunks_pc = [], []
+
+        for f_idx in folds:
+            ckpt_path = ckpt_dir / f"{mname}_fold{f_idx}.pt"
+            if ckpt_path.is_file() and not args.force:
+                print(f"[{_ts()}] [{mname} F{f_idx + 1}/{len(folds)}] Resuming from {ckpt_path.name}", flush=True)
+                res = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            else:
+                te_sids = [s for s in all_sids if subj_records[s]["outer_fold"] == f_idx]
+                tr_pool = [s for s in all_sids if subj_records[s]["outer_fold"] != f_idx]
+                if not te_sids or not tr_pool:
+                    # Edge case for tiny --subjects smoke test
+                    tr_sids = all_sids
+                    va_sids = all_sids[:1]
+                    te_sids = all_sids
+                else:
+                    rng = np.random.RandomState(args.seed + f_idx * 101)
+                    perm = rng.permutation(len(tr_pool))
+                    n_val = max(1, int(round(0.20 * len(tr_pool))))
+                    if len(tr_pool) <= 1:
+                        va_sids = tr_pool
+                        tr_sids = tr_pool
+                    else:
+                        va_idx = set(perm[:n_val].tolist())
+                        va_sids = [tr_pool[i] for i in range(len(tr_pool)) if i in va_idx]
+                        tr_sids = [tr_pool[i] for i in range(len(tr_pool)) if i not in va_idx]
+
+                res = train_one_model_fold(
+                    mname,
+                    f_idx,
+                    len(folds),
+                    [n_map[s] for s in tr_sids],
+                    [n_map[s] for s in va_sids],
+                    [n_map[s] for s in te_sids],
+                    device=device,
+                    use_amp=use_amp,
+                    epochs=args.epochs,
+                    batch_size=args.batch_size,
+                    lr=args.lr,
+                    weight_decay=args.weight_decay,
+                    dropout=args.dropout,
+                    label_smoothing=args.label_smoothing,
+                    patience=args.patience,
+                    num_workers=min(args.num_workers, 8),
+                    seed=args.seed,
+                )
+                atomic_torch_save(res, ckpt_path)
+
+            fold_diags.append({"outer_fold": int(f_idx), **res["diagnostics"]})
+            fold_temps.append(float(res["temperature"]))
+            n_te = len(res["test_y4"])
+            chunks_sid.append(np.asarray(res["test_subject_id"], dtype=str))
+            chunks_ep.append(np.asarray(res["test_epoch_idx"], dtype=np.int64))
+            chunks_fold.append(np.full(n_te, int(f_idx), dtype=np.int64))
+            chunks_y4.append(np.asarray(res["test_y4"], dtype=np.int64))
+            chunks_y3.append(np.asarray(res["test_y3"], dtype=np.int64))
+            chunks_y5.append(np.asarray(res["test_y5"], dtype=np.int64))
+            chunks_pr.append(np.asarray(res["test_probs_raw"], dtype=np.float64))
+            chunks_pc.append(np.asarray(res["test_probs_cal"], dtype=np.float64))
+
+        sid_all = np.concatenate(chunks_sid)
+        ep_all = np.concatenate(chunks_ep)
+        fold_all = np.concatenate(chunks_fold)
+        y4_all = np.concatenate(chunks_y4)
+        y3_all = np.concatenate(chunks_y3)
+        y5_all = np.concatenate(chunks_y5)
+        pr_all = np.concatenate(chunks_pr)
+        pc_all = np.concatenate(chunks_pc)
+
+        order = np.lexsort((ep_all, sid_all))
+        sid_all, ep_all, fold_all = sid_all[order], ep_all[order], fold_all[order]
+        y4_all, y3_all, y5_all = y4_all[order], y3_all[order], y5_all[order]
+        pr_all, pc_all = pr_all[order], pc_all[order]
+
+        pred4_raw = np.argmax(pr_all, axis=1)
+        pred4_cal = np.argmax(pc_all, axis=1)
+        pr3 = collapse_probs_4_to_3(pr_all)
+        pc3 = collapse_probs_4_to_3(pc_all)
+        pred3_cal = np.argmax(pc3, axis=1)
+
+        m4_raw = compute_subject_and_pooled_metrics(sid_all, ep_all, y4_all, pred4_raw, scheme="primary_4class", probs=pr_all)
+        m4_cal = compute_subject_and_pooled_metrics(sid_all, ep_all, y4_all, pred4_cal, scheme="primary_4class", probs=pc_all)
+        m3_cal = compute_subject_and_pooled_metrics(sid_all, ep_all, y3_all, pred3_cal, scheme="secondary_3class", probs=pc3)
+
+        metrics_models[mname] = {
+            "is_causal": is_causal,
+            "standardization": "causal_online_1ep_warmup" if is_causal else "noncausal_whole_night",
+            "decision_delay_sec": 0 if is_causal else "whole_night",
+            "n_oof_epochs": int(len(y4_all)),
+            "n_oof_subjects": int(len(set(sid_all.tolist()))),
+            "fold_temperatures": fold_temps,
+            "fold_diagnostics": fold_diags,
+            "metrics_4class_raw": m4_raw,
+            "metrics_4class_cal": m4_cal,
+            "metrics_3class_cal": m3_cal,
+            "secondary_5class_presence": compute_5class_presence_note(y5_all),
+            "mcu_footprint_and_energy": flops_report["models"][mname],
+        }
+
+        print(
+            f"[{_ts()}] DONE {mname}: pooled k4={m4_cal['pooled']['cohen_kappa']:.4f} | "
+            f"subj k4={m4_cal['per_subject_mean']['cohen_kappa']:.4f} | "
+            f"MF1={m4_cal['pooled']['macro_f1']:.4f} | TST={m4_cal['endpoint_mae']['tst_min']:.2f}m | "
+            f"ECE {m4_raw['calibration']['ece']:.4f}->{m4_cal['calibration']['ece']:.4f}",
+            flush=True,
+        )
+
+        # Merge into compact OOF dataframe
+        part = pd.DataFrame(
+            {
+                "subject_id": sid_all,
+                "epoch_idx": ep_all.astype(np.int32),
+                "outer_fold": fold_all.astype(np.int8),
+                "y4": y4_all.astype(np.int8),
+                "y3": y3_all.astype(np.int8),
+                "y5": y5_all.astype(np.int8),
+                f"{mname}_pred4_cal": pred4_cal.astype(np.int8),
+                f"{mname}_p0_cal": pc_all[:, 0].astype(np.float32),
+                f"{mname}_p1_cal": pc_all[:, 1].astype(np.float32),
+                f"{mname}_p2_cal": pc_all[:, 2].astype(np.float32),
+                f"{mname}_p3_cal": pc_all[:, 3].astype(np.float32),
+                f"{mname}_p0_raw": pr_all[:, 0].astype(np.float32),
+                f"{mname}_p1_raw": pr_all[:, 1].astype(np.float32),
+                f"{mname}_p2_raw": pr_all[:, 2].astype(np.float32),
+                f"{mname}_p3_raw": pr_all[:, 3].astype(np.float32),
+            }
+        )
+        if oof_master_df is None:
+            oof_master_df = part
+        else:
+            drop_cols = ["outer_fold", "y4", "y3", "y5"]
+            oof_master_df = oof_master_df.merge(
+                part.drop(columns=drop_cols),
+                on=["subject_id", "epoch_idx"],
+                how="inner",
+            )
+
+    if oof_master_df is not None:
+        oof_path = args.out_dir / "oof_preds_dgx.parquet"
+        atomic_save_parquet(oof_master_df, oof_path)
+    else:
+        oof_path = None
+
+    metrics_payload = {
+        "schema_version": "phase5b_metrics_v1",
+        "smoke_test": bool(args.smoke_test),
+        "npz_sha256": bundle["sha256"],
+        "n_subjects": bundle["n_subjects"],
+        "n_epochs": bundle["n_epochs"],
+        "folds_run": [int(f) for f in folds],
+        "device": str(device),
+        "amp_dtype": "bfloat16" if use_amp else "float32",
+        "peak_vram_mb": round(peak_vram_mb(device), 2),
+        "runtime_sec": round(time.monotonic() - t0, 2),
+        "causality_self_test": causality_report,
+        "oof_preds_path": str(oof_path) if oof_path is not None else None,
+        "models": metrics_models,
+    }
+    atomic_save_json(metrics_payload, args.out_dir / "metrics_dgx.json")
+
+    compact = {
+        "smoke_test": metrics_payload["smoke_test"],
+        "runtime_sec": metrics_payload["runtime_sec"],
+        "peak_vram_mb": metrics_payload["peak_vram_mb"],
+        "causality_self_test": {
+            k: v["status"] for k, v in (causality_report or {}).items()
+        },
+        "models": {
+            m: {
+                "pooled_k4": d["metrics_4class_cal"]["pooled"]["cohen_kappa"],
+                "subj_k4": d["metrics_4class_cal"]["per_subject_mean"]["cohen_kappa"],
+                "mf1": d["metrics_4class_cal"]["pooled"]["macro_f1"],
+                "tst_mae_m": d["metrics_4class_cal"]["endpoint_mae"]["tst_min"],
+                "ece_pre": d["metrics_4class_raw"]["calibration"]["ece"],
+                "ece_post": d["metrics_4class_cal"]["calibration"]["ece"],
+                "total_mj_ep": d["mcu_footprint_and_energy"]["energy_anatomy_mj_per_epoch"]["total_mj_per_epoch"],
+                "nrf52840_int8": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["nrf52840"]["int8"]["status"],
+                "apollo4_int8": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["apollo4"]["int8"]["status"],
+            }
+            for m, d in metrics_models.items()
+        },
+    }
+    print("=== train_raw_sota Summary ===", flush=True)
+    print(json.dumps(compact, indent=2), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

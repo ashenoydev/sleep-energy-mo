@@ -1,8 +1,8 @@
 # SleepEnergyMO — Phase State
 
 ## Last Completed Phase
-- **Phase 5A (Local RTX 4070 SUPER Sequence DL Baselines & Raw 64 Hz Export)** — COMPLETE (2026-12-31, pending commit)
-- Prior: **Phase 4B (`c_export`)** | **Phase 4A (`cascade`, `1,773s`)** | **Phase 3B (`optimize`, `23.05h`)** | **Phase 3A (`energy`, 77/13)** | **Phase 2 (`features`, 100 subj / 80,189 ep / 77 causal)** | **Phase 1 (`6b0000a3...`)**
+- **Phase 5B (DGX A100 Raw-Signal & Spectrogram SOTA Baselines)** — COMPLETE (2026-12-31, pending commit)
+- Prior: **Phase 5A (`dl_local`)** | **Phase 4B (`c_export`)** | **Phase 4A (`cascade`, `1,773s`)** | **Phase 3B (`optimize`, `23.05h`)** | **Phase 3A (`energy`, 77/13)** | **Phase 2 (`features`, 100 subj / 80,189 ep / 77 causal)** | **Phase 1 (`6b0000a3...`)**
 
 ## Verified Phase 1–4A Anchor
 - **Env / Cohort**: `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), `100` subj, `80,189` ep, `77` causal feat, `5×3` SGKF (`6b0000a3...`).
@@ -47,3 +47,10 @@
 ## Key Phase 5A Artifacts & Tests
 - **Code**: `src/models/dl_feature_seq.py`, `run_dl_local.py`, `dgx_bundle/prepare_raw_tensors.py`, `main.py` (`--stage dl_local`), `tests/test_dl_local_causality.py` (`4 passed in 1.65s`).
 - **Outputs**: `OUTPUT_DIR/dl_baselines/{dl_local_summary.json, oof_preds_dl_local.parquet, live_progress.json, per_subject_*.csv}`, `DATA_DIR/checkpoints/dl_local/{Causal1DTCN,CNNBiGRU}_fold{0..4}.pt`, `DATA_DIR/dgx_export/dreamt_raw_64hz_f16.{npz,npz.sha256,_meta.json}`.
+
+## Verified Phase 5B DGX Raw-Signal SOTA (`OUTPUT_DIR/dl_baselines/`, 5 folds, 100 subj / 80,189 ep)
+- **Run env**: DGX CUDA GPU (`bf16` AMP; exact GPU/MIG name not logged in `metrics_dgx.json`), wall **`3,129.87s` (`52m10s`)**, peak VRAM **`29,870.95 MB`**, SHA256=`57a527b6...` OK, causality self-test **3/3 PASS** (`0.0`/`0.0`/`0.6286`).
+- **`SleepPPGNet_Causal_BVP`** (`delay=0s`, best ep `[32,37,48,32,37]`, avg tr-val κ₄ gap `+0.0425`): pooled κ₄=**`0.27041`**, subj κ₄=`0.24333±0.15384`, MF1=`0.32771`, TST=`55.61m`, ECE `0.03173→0.03138` | `772,484` params, `35.88M` MACs/ep, inf=`16.650`, total=**`94.290 mJ/ep`** | INT8 `772,740 B` Fl / `63,872 B` act (**nRF52840 PASS `98.26%/55.62%`, lat `1,682ms`; Apollo4 PASS**).
+- **`SleepPPGNet_Causal_BVP_ACC`** (`delay=0s`, best ep `[33,39,35,45,14]`, avg tr-val κ₄ gap `+0.0382`): pooled κ₄=**`0.30995`**, subj κ₄=`0.27217±0.15551`, MF1=`0.34269`, TST=`45.14m`, ECE `0.03600→0.02558` | `773,156` params, `36.53M` MACs/ep, inf=`16.949`, total=**`94.697 mJ/ep`** | INT8 `773,412 B` Fl / `69,632 B` act (**nRF52840 PASS `98.34%/57.81%`, lat `1,712ms`; Apollo4 PASS**).
+- **`STFT_UNet_BVP_ACC`** (`delay=whole_night`, best ep `[14,29,24,33,45]`, avg tr-val κ₄ gap `+0.0580`): pooled κ₄=**`0.32414`**, subj κ₄=`0.31171±0.15096`, MF1=`0.34578`, TST=`51.21m`, ECE `0.02505→0.01609` | `933,508` params, `9.59M` MACs/ep + `634.9k` STFT ops, inf=`4.447`, total=**`82.343 mJ/ep`** | INT8 `933,764 B` Fl / `3,809,280 B` act (**nRF52840 FAIL `118.73%/1484.38%`; Apollo4 FAIL `139.53%`/`375.0%` 1MB**).
+- **Artifacts & Hygiene**: `oof_preds_dgx.parquet` exact 1-to-1 match (`100` subj / `80,189` ep, `0` nulls); `Light_Outputs/dl_baselines/` = **`20M`** (no `.pt` checkpoints mirrored; kept in `dgx_results/checkpoints/`).
