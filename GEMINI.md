@@ -22,6 +22,6 @@
 9. **Checkpoint Output Rule**: End every milestone handoff with a single compact `PASTE_TO_REVIEWER` block (<32 lines, no raw logs/CSV dumps) containing: `pytest` summary, smoke-test key numbers (runtime, peak RAM/VRAM, key metric/count, output path), exact full-run `tmux` command + est. runtime, 1-line post-run compact JSON summary command, and `git status --short` + proposed commit message.
 10. **Versioned Milestone Governance (NO Flat Phase Sprawl)**:
     - **Before planning or editing**, read `@docs/PROJECT_STATE.md` and `@docs/ROADMAP.md` first (do NOT treat legacy `@docs/PHASE_STATE.md` as active state).
-    - **NEVER invent flat `"Phase 9, 10, …, 22"` numbering.** Every new task must map to a semantic version (`v1.x` for DREAMT refinements, `v2.0.0` for MESA external validation & artifact freeze, `v2.x` for rebuttal/PPK2).
-    - New methods, baselines, or ablations require an RFC in `docs/rfcs/` (copy `docs/rfcs/TEMPLATE.md`) on branch `exp/v1.x-<slug>` or `feat/v2.0-<slug>`.
-    - Every `v1.x` / `v2.x` change must pass `pytest tests/` and log a **before-vs-after metric diff against frozen `v1.0.0`** (`OUTPUT_DIR/releases/v1.0.0/`) in `CHANGELOG.md`.
+    - **NEVER invent flat `"Phase 9, 10, …, 22"` numbering.** Every new task must map to a semantic version (`v1.0.0` frozen, `v2.x` / `v2.0.0` freeze for DREAMT scientific upgrades, `v3.0`–`v3.1` / `v3.0.0` for 100% NSRR MESA external validation & artifact freeze).
+    - New methods, baselines, or ablations require an RFC in `docs/rfcs/` (copy `docs/rfcs/TEMPLATE.md`) on branch `feat/v2.x-<slug>`, `exp/v2.x-<slug>`, or `feat/v3.0-<slug>`.
+    - Every `v2.x` / `v3.x` change must pass `pytest tests/` and log a **before-vs-after metric diff against frozen `v1.0.0`** (`OUTPUT_DIR/releases/v1.0.0/`) in `CHANGELOG.md`.
