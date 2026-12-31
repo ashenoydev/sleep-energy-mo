@@ -20,7 +20,7 @@ Every minor version (`v1.x`, `v2.x`, `v3.x`, …) requires a full 8-section RFC 
 |---|---|---|---|---|
 | [`RFC-v2.1`](RFC-v2.1-cascade-coldstart-and-tier-ablation.md) | Cascade Cold-Start Mitigation, 2-Tier vs. 3-Tier Ablation, and Matched-Energy Duty-Cycle Curves | `v2.1` | `tag: v2.1.0` (`feat/v2.1-cascade-upgrade`) | `IMPLEMENTED` |
 | [`RFC-v2.2`](RFC-v2.2-mofs-equal-budget-and-cafs.md) | Equal-Budget MOFS, CAFS-Inspired & Classical Comparators, Unified Indicators, and Formal Proofs | `v2.2` | `feat/v2.2-mofs-baselines` (PR #2) | `IMPLEMENTED (v2.2.0)` |
-| [`RFC-v2.3`](RFC-v2.3-fair-dl-baselines.md) | Fair Non-Strawman DGX A100 Deep Learning Baselines | `v2.3` | `feat/v2.3-fair-dl-baselines` | `PROPOSED` |
+| [`RFC-v2.3`](RFC-v2.3-fair-dl-baselines.md) | Fair Non-Strawman DGX A100 Deep Learning Baselines | `v2.3` | `feat/v2.3-fair-dl-benchmarks` | `IMPLEMENTED (v2.3.0)` |
 | [`RFC-v2.4`](RFC-v2.4-embedded-full-memory-and-ppk2.md) | 2-Tier Cortex-M4F Full Runtime SRAM, Causal PPG Rate Sweep, and Nordic PPK2 Harness | `v2.4` | `feat/v2.4-mcu-sram-ppg-rate` | `PROPOSED` |
 | [`RFC-v2.5`](RFC-v2.5-stats-citations-and-v2-freeze.md) | Interaction Statistics, Sleep-Architecture Trend Estimator, Verified Bibliography & `v2.5.0` Freeze | `v2.5` | `feat/v2.5-stats-and-freeze` | `PROPOSED` |
 

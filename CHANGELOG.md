@@ -10,11 +10,20 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 - **Added**: Broad major version rollups [`docs/releases/v1.md`](docs/releases/v1.md), [`docs/releases/v2.md`](docs/releases/v2.md), and [`docs/releases/v3.md`](docs/releases/v3.md).
 - **Fixed**: Removed backwards freeze notation (`v2.5 -> v2.0.0` is now strictly monotonic **`v2.5.0`**; MESA freeze is **`v3.2.0`**) and updated `GEMINI.md`, `README.md`, `docs/ROADMAP.md`, and `docs/PROJECT_STATE.md`.
 
-### Planned (`v2.3`–`v2.5` → `v2.5.0` Freeze, then `v3.1`–`v3.2` → `v3.2.0` Freeze)
-- `v2.3`: Fair non-strawman DGX A100 DL baselines (class-weighted STFT-UNet, non-causal SleepPPG-Net, `3c/4c` parity).
+### Planned (`v2.4`–`v2.5` → `v2.5.0` Freeze, then `v3.1`–`v3.2` → `v3.2.0` Freeze)
 - `v2.4`: 2-tier Cortex-M4F full runtime SRAM (`-fstack-usage` + ring buffers + latency), causal `64/32/25 Hz` PPG rate sweep, Nordic PPK2 harness.
 - `v2.5` (`v2.5.0` Freeze): Sleep-architecture trend estimator, `Sex×Method`/`OSA×Method` interactions, paired `a11d_entropy_uncal`, verified DOIs, refreshed figs/tables, SHA256 snapshot.
 - `v3.1`–`v3.2` (`v3.2.0` Freeze): 100% NSRR MESA (`1,835` overlap) CONSORT audit, harmonized 2-tier causal extraction, locked zero-shot + internal replication, refreshed Table 3 / Fig 7 / Fig 8, Python 3.12 ACM Docker artifact.
+
+---
+
+## [2.3.0] - 2026-12-31 — Fair Non-Strawman DGX A100 DL Parity ([`RFC-v2.3`](docs/rfcs/RFC-v2.3-fair-dl-baselines.md))
+Verified 5-fold run on **`NVIDIA A100-SXM4-40GB`** (`3,270.82 s`, peak VRAM `29,869.58 MB`, `OUTPUT_DIR/dl_baselines_v2/metrics_dgx_v2.json`, `oof_preds_dgx_v2.parquet` = `80,189` ep / `100` subj / `0` nulls, `SHA256: 57a527b6...`). Frozen `v1.5` outputs and MESA untouched.
+- **Added**: `dgx_bundle/train_raw_sota.py` (`--mode v2_fair`, `SymmetricTCNBlock`, `SleepPPGNetNonCausal`, fold-isolated `inv_sqrt_ce` & optional focal loss, exact `gpu_name`, separated `memory_status` vs. `latency_status_500ms`), `dgx_bundle/run_dgx_v2.sh`, `dgx_sync.sh` (`pull_results_v2`/`mirror_light_v2`), `tests/test_dgx_v2_fair.py` (`60 passed`).
+- **Verified Results & Deltas vs. `v1.5`**:
+  - `SleepPPGNet_Causal_Weighted` (`inv_sqrt_ce`, `0s`, `94.70 mJ/ep`): κ₄=`0.31135` (`+0.00140`), subj=`0.27047±0.16755`, MF1=`0.35506` (**`+0.01237`**; Deep/REM F1 `0.009`/`0.047` vs `0.0`/`0.0`), 3c κ₃=`0.34695` / MF1=`0.47432`, TST=`46.49m`, ECE=`0.11373` (`+0.08815` vs `0.02558`), nRF INT8 Mem=PASS / Lat=FAIL (`1712.3ms`).
+  - `STFT_UNet_Weighted` (`inv_sqrt_ce`, whole-night, `82.34 mJ/ep`): κ₄=`0.31021` (`-0.01393`), subj=`0.29752±0.16036`, MF1=`0.34254` (`-0.00324`), 3c κ₃=`0.34712` / MF1=`0.46628`, TST=`47.39m` (`-3.82m`), ECE=`0.04941`, nRF INT8 Mem=FAIL / Lat=PASS (`464.2ms`).
+  - `SleepPPGNet_NonCausal_BVP_ACC` (`ce`, whole-night, `94.70 mJ/ep`): κ₄=`0.32602` (**`+0.01607`** vs causal), subj=`0.29266±0.17354` (`+0.02049`), MF1=`0.34612` (Deep/REM `0.0`/`0.0`), 3c κ₃=`0.35878` / MF1=`0.47043`, TST=`50.44m`, ECE=`0.01721`, nRF INT8 Mem=PASS (`98.63%` SRAM) / Lat=FAIL (`1712.3ms`).
 
 ---
 
