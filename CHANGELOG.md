@@ -7,12 +7,12 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 ### `v1.x` — Reviewer-Driven DREAMT Refinements (RFC-Gated)
 - Ready for scoped `exp/v1.x-<slug>` branches via `docs/rfcs/`.
 
-### `v2.0.0` — Part 2: MESA External Validation & Artifact Freeze
+### `v2.0.0` — MESA External Validation & Artifact Freeze
 - Planned: MESA cohort audit (`mesa_audit`), harmonized extraction (`mesa_extract`), locked zero-shot `A11b` vs. `A10c` & internal replication (`mesa_eval`), refreshed Fig 7/8 & Table 3, and Python 3.12 Docker artifact.
 
 ---
 
-## [1.0.0] - 2026-12-31 — Part 1: DREAMT Core Pipeline & Benchmarks
+## [1.0.0] - 2026-12-31 — DREAMT Core Pipeline & Benchmarks
 Freezes the complete end-to-end DREAMT v2.2.0 (`N=100`, `80,189` epochs) pipeline, benchmarks, statistical engine, 8 publication figures, 8 booktabs LaTeX tables, and baseline documentation.
 
 ### Historical Tag Mapping

@@ -1,7 +1,7 @@
 # SleepEnergyMO — Project State (Single Source of Truth)
 
 ## Current Release & Governance
-- **Frozen Baseline**: **`v1.0.0`** (Part 1: DREAMT v2.2.0 Core; preserves legacy git tags `phase0`–`phase6`, snapshot `OUTPUT_DIR/releases/v1.0.0/`).
+- **Frozen Baseline**: **`v1.0.0`** (DREAMT v2.2.0 Core; preserves legacy git tags `phase0`–`phase6`, snapshot `OUTPUT_DIR/releases/v1.0.0/`).
 - **Active Workstream**: Ready for `v1.x` RFC refinements or `v2.0.0` MESA external validation (see `docs/ROADMAP.md`, `docs/rfcs/`).
 - **Env / Cohort**: `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj / `80,189` ep / `77` causal feat (`mixed_epochs 12,816->233`; offset discontinuity `S027, S048, S077`; split SHA256 `6b0000a3...`).
 

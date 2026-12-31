@@ -7,15 +7,15 @@ Wearable sleep staging faces a severe **optical activation cliff**: keeping wris
 
 *Target Venue Scope:* Journal track (e.g., IEEE TBME / npj Digital Medicine / IMWUT) with a secondary conference profile (`--venue-track {journal,conference}`).
 
-## Version & Milestone Overview
-Historical linear build stages (`phase0`–`phase6` git tags) are preserved and frozen under **`v1.0.0`**. All future work follows Semantic Versioning (see [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md)):
+## Version & Release Overview
+Historical linear build stages (`phase0`–`phase6` git tags) are preserved and frozen under **`v1.0.0`**. Click any version below for detailed scope, verified numbers, and release notes (see also [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md)):
 
-| Release | Scope | Status | Legacy Tags / Notes |
-|---|---|---|---|
-| **`v1.0.0`** | **Part 1 — DREAMT v2.2.0 Core Pipeline & Benchmarks** (`N=100`, `80,189` ep, stats suite, 8 figs, 8 LaTeX tables) | **Frozen (ready to tag)** | Maps legacy `phase0`–`phase6` |
-| **`v1.x`** | Scoped reviewer-driven DREAMT refinements (governed by `docs/rfcs/`) | Open | Branches: `exp/v1.x-<slug>` |
-| **`v2.0.0`** | **Part 2 — MESA External Validation & ACM Artifact Freeze** (harmonized extraction, locked zero-shot eval, Fig 7/8 & Table 3 refresh, Py3.12 Docker) | Planned (`MESA` downloading) | Branches: `feat/v2.0-<slug>` |
-| **`v2.x`** | Rebuttal updates, benchtop Nordic PPK2 power traces, camera-ready polish | Planned | — |
+| Version | Focus | Status | Legacy Tags / Branch | Details |
+|---|---|---|---|---|
+| **`v1.0.0`** | **DREAMT Core Pipeline & Benchmarks** (`N=100`, `80,189` ep, stats, 8 figs, 8 tables) | **Frozen** | `phase0`–`phase6` | [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md) |
+| **`v1.1` / `v1.x`** | **Reviewer-Driven DREAMT Refinements** (RFC-gated ablations, Prop-2 `a11d`, DOI audit) | Open | `exp/v1.x-<slug>` | [docs/releases/v1.x.md](docs/releases/v1.x.md) |
+| **`v2.0.0`** | **MESA External Validation & Artifact Freeze** (zero-shot eval, Fig 7/8 & Table 3 refresh, Py3.12 Docker) | Planned (`MESA` downloading) | `feat/v2.0-<slug>` | [docs/releases/v2.0.0.md](docs/releases/v2.0.0.md) |
+| **`v2.1` / `v2.x`** | **Rebuttal, Benchtop PPK2 Power & Camera-Ready** | Planned | `exp/v2.x-<slug>` | [docs/releases/v2.x.md](docs/releases/v2.x.md) |
 
 ## Verified `v1.0.0` Headline Results (DREAMT v2.2.0, `N=100` Subjects / `80,189` Epochs)
 All models are evaluated on identical phase-aligned outer-fold OOF epochs (`5×3` subject-grouped nested CV, `seed=42`, split SHA256 `6b0000a3...`). Energies carry the mandatory stamp `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER` (`ASSUMPTION`; Nordic PPK2 traces `PENDING`).
@@ -70,19 +70,19 @@ python3 -u main.py --stage report --config configs/full_pipeline.yaml --smoke-te
 python3 -u main.py --stage report --config configs/full_pipeline.yaml --venue-track journal
 ```
 
-| CLI `--stage` | Part / Version | Purpose |
+| CLI `--stage` | Version | Purpose |
 |---|---|---|
-| `verify_data` | Part 1 (`v1.0.0`) | DREAMT phase-offset audit, label maps & frozen `5×3` SGKF splits |
-| `features` | Part 1 (`v1.0.0`) | 77 causal features (`--non-causal-ablation` for A12) |
-| `energy` | Part 1 (`v1.0.0`) | 13-node Energy DAG, LED sweep, MC sensitivity |
-| `optimize` | Part 1 (`v1.0.0`) | Nested tri-objective MOFS (`nsga2`, `moead`, comparators) |
-| `cascade` | Part 1 (`v1.0.0`) | Causal 3-tier cascade, calibration & A10–A12 ablations |
-| `c_export` | Part 1 (`v1.0.0`) | ARM Cortex-M4F pure-C99 `soa_fp32` / `soa_int16` export |
-| `dl_local` | Part 1 (`v1.0.0`) | Local `Causal1DTCN` & `CNNBiGRU` baselines |
-| `report` | Part 1 (`v1.0.0`) | `stats_suite.py` (5,000-rep bootstrap), 8 PNG/PDF figs, 8 `.tex` tables |
-| `mesa_audit` | Part 2 (`v2.0.0`) | Planned MESA cohort audit (NSRR) |
-| `mesa_extract` | Part 2 (`v2.0.0`) | Planned harmonized MESA feature extraction |
-| `mesa_eval` | Part 2 (`v2.0.0`) | Planned locked zero-shot & internal replication on MESA |
+| `verify_data` | `v1.0.0` | DREAMT phase-offset audit, label maps & frozen `5×3` SGKF splits |
+| `features` | `v1.0.0` | 77 causal features (`--non-causal-ablation` for A12) |
+| `energy` | `v1.0.0` | 13-node Energy DAG, LED sweep, MC sensitivity |
+| `optimize` | `v1.0.0` | Nested tri-objective MOFS (`nsga2`, `moead`, comparators) |
+| `cascade` | `v1.0.0` | Causal 3-tier cascade, calibration & A10–A12 ablations |
+| `c_export` | `v1.0.0` | ARM Cortex-M4F pure-C99 `soa_fp32` / `soa_int16` export |
+| `dl_local` | `v1.0.0` | Local `Causal1DTCN` & `CNNBiGRU` baselines |
+| `report` | `v1.0.0` | `stats_suite.py` (5,000-rep bootstrap), 8 PNG/PDF figs, 8 `.tex` tables |
+| `mesa_audit` | `v2.0.0` | Planned MESA cohort audit (NSRR) |
+| `mesa_extract` | `v2.0.0` | Planned harmonized MESA feature extraction |
+| `mesa_eval` | `v2.0.0` | Planned locked zero-shot & internal replication on MESA |
 
 ### Compute & Data Access Notes
 - **Hardware**: Local workstation (`i7-12700`, 64 GB RAM, `NVIDIA RTX 4070 SUPER` 12 GB; `max_workers <= 16`, VRAM cap `0.85`). DGX raw-signal SOTA (`dgx_bundle/`) trained on `NVIDIA A100-SXM4-40GB` (`bf16`, `29,871 MB` peak VRAM, `52m10s`).
