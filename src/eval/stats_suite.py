@@ -24,6 +24,14 @@ from src.eval.metrics import (
     compute_classification_metrics,
     compute_night_endpoints_single,
 )
+from src.eval.v25_upgrades import (
+    benchmark_architecture_estimators,
+    compute_3class_parity_from_4class,
+    compute_per_stage_pooled_and_subject,
+    compute_subgroup_ece,
+    reconstruct_static_tier_oof,
+    subgroup_interaction_test,
+)
 from src.features.registry import all_feature_names, get_feature_spec_map
 from src.utils.progress import ProgressHeartbeat, enable_live_console
 
@@ -279,6 +287,12 @@ def _compute_method_metrics_from_oof(
         "n_subjects": int(len(sdf)),
         "n_epochs": int(len(df)),
         "pooled": pooled,
+        "parity_3class": compute_3class_parity_from_4class(
+            df["subject_id"].to_numpy(),
+            df["epoch_idx"].to_numpy(),
+            df["y_true"].to_numpy(),
+            df["y_pred"].to_numpy(),
+        ),
         "calibration": calib,
         "per_subject_kappa4": _summarize_vec(sdf["cohen_kappa"].to_numpy(dtype=np.float64)),
         "per_subject_macro_f1": _summarize_vec(sdf["macro_f1"].to_numpy(dtype=np.float64)),
@@ -611,7 +625,68 @@ def run_stats_suite(
             method_summaries[mname] = ms
             method_subject_dfs[mname] = sdf
 
-    # 5. Per-subject cascade CSV for static_tier0/1/2 & A10c_time_of_night_b6
+    # 4b. v2.3 Fair Non-Strawman DGX Raw-Signal SOTA Baselines
+    dgx_v2_path = base_out / "dl_baselines_v2" / "oof_preds_dgx_v2.parquet"
+    if dgx_v2_path.is_file():
+        dgx2 = pd.read_parquet(dgx_v2_path)
+        dgx2["subject_id"] = dgx2["subject_id"].astype(str)
+        for mname in ("SleepPPGNet_Causal_Weighted", "STFT_UNet_Weighted", "SleepPPGNet_NonCausal_BVP_ACC"):
+            pred_col = f"{mname}_pred4_cal"
+            pcols = [f"{mname}_p{i}_cal" for i in range(4)]
+            if pred_col not in dgx2.columns:
+                continue
+            probs = dgx2[pcols].to_numpy(dtype=np.float64) if all(c in dgx2.columns for c in pcols) else None
+            ms, sdf = _compute_method_metrics_from_oof(
+                dgx2["subject_id"].to_numpy(),
+                dgx2["epoch_idx"].to_numpy(),
+                dgx2["y4"].to_numpy(),
+                dgx2[pred_col].to_numpy(),
+                probs=probs,
+            )
+            method_summaries[mname] = ms
+            method_subject_dfs[mname] = sdf
+
+    # 4c. v2.1 Cascade OOF (A11b_v2_dwell, A11c_v2_voi_warmup, A11e_v2_transition, A10c_v2_b6)
+    cv2_oof_path = base_data / "cascade_v2" / "oof_preds_cascade_v2.parquet"
+    cv2_df: pd.DataFrame | None = None
+    if cv2_oof_path.is_file():
+        cv2_df = pd.read_parquet(cv2_oof_path)
+        cv2_df["subject_id"] = cv2_df["subject_id"].astype(str)
+        for mname, col in [
+            ("A11b_v2_dwell", "pred_a11b_v2_dwell_hmm"),
+            ("A11c_v2_voi_warmup", "pred_a11c_v2_hmm"),
+            ("A11e_v2_transition", "pred_a11e_v2_hmm"),
+            ("A10c_v2_b6", "pred_a10c_hmm"),
+        ]:
+            if col not in cv2_df.columns:
+                continue
+            ms, sdf = _compute_method_metrics_from_oof(
+                cv2_df["subject_id"].to_numpy(),
+                cv2_df["epoch_idx"].to_numpy(),
+                cv2_df["y_true"].to_numpy(),
+                cv2_df[col].to_numpy(),
+            )
+            method_summaries[mname] = ms
+            method_subject_dfs[mname] = sdf
+
+    # 4d. Reconstruct exact static_tier0/1/2 OOF from saved LightGBM+HMM checkpoints (zero retraining)
+    tier_oof_dfs: dict[int, pd.DataFrame] = {}
+    for tid in (0, 1, 2):
+        tdf = reconstruct_static_tier_oof(base_data, tid, smoke_test=smoke_test)
+        if tdf is not None and not tdf.empty:
+            tier_oof_dfs[tid] = tdf
+            probs_t = tdf[["p0_cal", "p1_cal", "p2_cal", "p3_cal"]].to_numpy(dtype=np.float64)
+            ms, sdf = _compute_method_metrics_from_oof(
+                tdf["subject_id"].to_numpy(),
+                tdf["epoch_idx"].to_numpy(),
+                tdf["y_true"].to_numpy(),
+                tdf["pred_hmm"].to_numpy(),
+                probs=probs_t,
+            )
+            method_summaries[f"static_tier{tid}"] = ms
+            method_subject_dfs[f"static_tier{tid}"] = sdf
+
+    # 5. Per-subject cascade CSV for static_tier0/1/2 & A10c_time_of_night_b6 (fallback/supplement)
     cas_subj_path = base_out / "cascade" / "per_subject_cascade_summary.csv"
     cas_subj_df = pd.read_csv(cas_subj_path) if cas_subj_path.is_file() else pd.DataFrame()
     if not cas_subj_df.empty:
@@ -623,6 +698,8 @@ def run_stats_suite(
             ("a10c_time_of_night_b6", "A10c_time_of_night_b6"),
         ]:
             if f"{prefix}_hmm_k4" not in cas_subj_df.columns:
+                continue
+            if canonical in method_subject_dfs:
                 continue
             sdf = pd.DataFrame(
                 {
@@ -668,9 +745,10 @@ def run_stats_suite(
         every_sec=5.0,
     )
 
-    # --- Primary Non-Inferiority Tests (delta=0.02 in subject kappa_4; TST ±5.0 min TOST) ---
+    # --- A Priori Non-Inferiority Tests (delta=-0.02 in subject kappa_4; TST ±5.0 min TOST) ---
+    # Note: labeled "a priori margin" (NOT "pre-registered")
     ni_results: dict[str, Any] = {}
-    for cand in ("A11b_entropy_cal_sqi", "A10c_time_of_night_b6"):
+    for cand in ("A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6"):
         if cand not in method_subject_dfs:
             continue
         for ref in ("Full77_lgbm_cal_hmm_fwd", "static_tier2"):
@@ -689,6 +767,7 @@ def run_stats_suite(
             tost_p2 = float(stats.wilcoxon(dtst[mask_t] - 5.0, alternative="less").pvalue)
             tost_p = max(tost_p1, tost_p2)
             ni_results[f"{cand}_vs_{ref}"] = {
+                "margin_label": "a priori margin (not externally pre-registered)",
                 "margin_kappa4": -0.02,
                 "n_subjects": int(np.sum(mask_k)),
                 "median_delta_kappa4": round(float(np.median(dk[mask_k])), 5),
@@ -750,11 +829,15 @@ def run_stats_suite(
             "static_tier2",
             "A10c_time_of_night_b6",
             "A11b_entropy_cal_sqi",
+            "A11b_v2_dwell",
             "Causal1DTCN",
             "CNNBiGRU",
             "SleepPPGNet_Causal_BVP",
             "SleepPPGNet_Causal_BVP_ACC",
             "STFT_UNet_BVP_ACC",
+            "SleepPPGNet_Causal_Weighted",
+            "STFT_UNet_Weighted",
+            "SleepPPGNet_NonCausal_BVP_ACC",
         )
         if m in method_subject_dfs
     ]
@@ -773,8 +856,8 @@ def run_stats_suite(
             k_m = mat_v.shape[1]
             n_s = mat_v.shape[0]
             # Nemenyi approximate q_alpha=0.05 (asymptotic table fallback)
-            q_tbl = {3: 2.343, 4: 2.569, 5: 2.728, 6: 2.850, 7: 2.949, 8: 3.031, 9: 3.102, 10: 3.164, 11: 3.219, 12: 3.268}
-            q_val = q_tbl.get(k_m, 3.268)
+            q_tbl = {3: 2.343, 4: 2.569, 5: 2.728, 6: 2.850, 7: 2.949, 8: 3.031, 9: 3.102, 10: 3.164, 11: 3.219, 12: 3.268, 13: 3.313, 14: 3.354, 15: 3.391, 16: 3.426}
+            q_val = q_tbl.get(k_m, 3.391)
             cd = q_val * math.sqrt(k_m * (k_m + 1) / (6.0 * n_s))
             friedman_results[metric_col] = {
                 "n_subjects": int(n_s),
@@ -785,9 +868,9 @@ def run_stats_suite(
                 "mean_ranks": mean_ranks,
             }
 
-    # --- Post-Hoc Pairwise Wilcoxon vs A11b, A10c, and static_tier2 (Holm-Bonferroni) ---
+    # --- Post-Hoc Pairwise Wilcoxon vs A11b_v2_dwell, A11b, A10c, and static_tier2 (Holm-Bonferroni) ---
     posthoc_pairwise: dict[str, Any] = {}
-    for anchor in ("A11b_entropy_cal_sqi", "A10c_time_of_night_b6", "static_tier2"):
+    for anchor in ("A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6", "static_tier2"):
         if anchor not in method_subject_dfs:
             continue
         rows = []
@@ -888,16 +971,131 @@ def run_stats_suite(
     # --- Proposition 2 Subject-Clustered Audit ---
     prop2_audit = _prop2_subject_clustered_audit(base_out / "cascade", n_boot=n_boot_eff, seed=seed)
 
+    # --- v2.5 Apples-to-Apples Per-Stage Optical Value Breakdown (Pooled AND Subject-Mean) ---
+    optical_value_breakdown: dict[str, Any] = {}
+    if 0 in tier_oof_dfs:
+        optical_value_breakdown["static_tier0"] = compute_per_stage_pooled_and_subject(
+            tier_oof_dfs[0]["subject_id"].to_numpy(),
+            tier_oof_dfs[0]["epoch_idx"].to_numpy(),
+            tier_oof_dfs[0]["y_true"].to_numpy(),
+            tier_oof_dfs[0]["pred_hmm"].to_numpy(),
+        )
+        optical_value_breakdown["static_tier0"]["energy_mj_per_epoch"] = 0.37
+    if cv2_df is not None and "pred_a11b_v2_dwell_hmm" in cv2_df.columns:
+        optical_value_breakdown["A11b_v2_dwell"] = compute_per_stage_pooled_and_subject(
+            cv2_df["subject_id"].to_numpy(),
+            cv2_df["epoch_idx"].to_numpy(),
+            cv2_df["y_true"].to_numpy(),
+            cv2_df["pred_a11b_v2_dwell_hmm"].to_numpy(),
+        )
+        optical_value_breakdown["A11b_v2_dwell"]["energy_mj_per_epoch"] = 52.46
+    if 2 in tier_oof_dfs:
+        optical_value_breakdown["static_tier2"] = compute_per_stage_pooled_and_subject(
+            tier_oof_dfs[2]["subject_id"].to_numpy(),
+            tier_oof_dfs[2]["epoch_idx"].to_numpy(),
+            tier_oof_dfs[2]["y_true"].to_numpy(),
+            tier_oof_dfs[2]["pred_hmm"].to_numpy(),
+        )
+        optical_value_breakdown["static_tier2"]["energy_mj_per_epoch"] = 80.29
+
+    # --- v2.5 Probabilistic Sleep Architecture Trend Estimator vs Fold-Isolated Training-Mean Baseline ---
+    arch_estimators: dict[str, Any] = {}
+    n_perm_eff = 200 if smoke_test else 5000
+    if 2 in tier_oof_dfs:
+        t2 = tier_oof_dfs[2]
+        arch_estimators["static_tier2"] = benchmark_architecture_estimators(
+            t2["subject_id"].to_numpy(),
+            t2["epoch_idx"].to_numpy(),
+            t2["outer_fold"].to_numpy(),
+            t2["y_true"].to_numpy(),
+            t2["pred_hmm"].to_numpy(),
+            t2[["p0_cal", "p1_cal", "p2_cal", "p3_cal"]].to_numpy(dtype=np.float64),
+            n_boot=n_boot_eff,
+            seed=seed + 101,
+        )
+    if p2_oof_path.is_file() and cv2_df is not None:
+        fold_map = cv2_df[["subject_id", "outer_fold"]].drop_duplicates("subject_id").set_index("subject_id")["outer_fold"].to_dict()
+        p2_folds = np.array([int(fold_map.get(str(s), -1)) for s in p2["subject_id"].to_numpy()], dtype=np.int64)
+        if np.all(p2_folds >= 0):
+            arch_estimators["Full77_lgbm_cal_hmm_fwd"] = benchmark_architecture_estimators(
+                p2["subject_id"].to_numpy(),
+                p2["epoch_idx"].to_numpy(),
+                p2_folds,
+                p2["y_true"].to_numpy(),
+                p2["pred_lgbm_cal_hmm_fwd"].to_numpy(),
+                probs_p2,
+                n_boot=n_boot_eff,
+                seed=seed + 202,
+            )
+
+    # --- v2.5 Formal Subgroup Interaction Tests (Sex x Method, OSA x Method) ---
+    interaction_tests: dict[str, Any] = {}
+    inv_idx_s = inv_df.set_index("subject_id")
+    sex_arr = np.array([str(inv_idx_s.loc[s, "sex"]) if s in inv_idx_s.index else "" for s in subjects_sorted])
+    ahi_arr = np.array([str(inv_idx_s.loc[s, "ahi_bin"]) if s in inv_idx_s.index else "" for s in subjects_sorted])
+    for cand, ref in [
+        ("A11b_v2_dwell", "static_tier2"),
+        ("A11b_entropy_cal_sqi", "static_tier2"),
+        ("A11b_v2_dwell", "A10c_v2_b6"),
+    ]:
+        if cand in method_subject_dfs and ref in method_subject_dfs:
+            dk = _aligned_vec(cand, "cohen_kappa") - _aligned_vec(ref, "cohen_kappa")
+            interaction_tests[f"{cand}_minus_{ref}"] = {
+                "sex_x_method": subgroup_interaction_test(
+                    dk, sex_arr, low_group="F", high_group="M", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 303
+                ),
+                "osa_x_method": subgroup_interaction_test(
+                    dk, ahi_arr, low_group="normal_lt5", high_group="severe_ge30", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 404
+                ),
+            }
+
+    # --- v2.5 Subgroup Calibration ECE Audit (Sex, Age, AHI) ---
+    subgroup_ece: dict[str, Any] = {}
+    if 2 in tier_oof_dfs:
+        t2 = tier_oof_dfs[2]
+        subgroup_ece["static_tier2"] = compute_subgroup_ece(
+            t2["subject_id"].to_numpy(),
+            t2["y_true"].to_numpy(),
+            t2[["p0_cal", "p1_cal", "p2_cal", "p3_cal"]].to_numpy(dtype=np.float64),
+            inv_df,
+        )
+    if p2_oof_path.is_file():
+        subgroup_ece["Full77_lgbm_cal_hmm_fwd"] = compute_subgroup_ece(
+            p2["subject_id"].to_numpy(),
+            p2["y_true"].to_numpy(),
+            probs_p2,
+            inv_df,
+        )
+
+    # --- v2.5 Load Verified v2.1–v2.4 Summary Anchors ---
+    def _opt_json(rel: str) -> dict[str, Any] | None:
+        p = base_out / rel
+        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+    v2_integrated = {
+        "v2_1_cascade_summary_path": str(base_out / "cascade_v2" / "v2_cascade_summary.json"),
+        "v2_2_mofs_summary_path": str(base_out / "search_v2" / "mofs_v2_summary.json"),
+        "v2_3_dl_metrics_path": str(base_out / "dl_baselines_v2" / "metrics_dgx_v2.json"),
+        "v2_4_hw_sweep_path": str(base_out / "hw_sweep" / "hw_sweep_summary.json"),
+        "v2_4_mcu_footprint_v2_path": str(base_out / "cascade" / "mcu_c_export_footprint_v2.json"),
+        "v2_1_tier1_verdict": (_opt_json("cascade_v2/v2_cascade_summary.json") or {}).get("tier1_verdict"),
+        "v2_4_flash_bytes": (_opt_json("cascade/mcu_c_export_footprint_v2.json") or {}).get("total_flash_bytes"),
+        "v2_4_runtime_sram_bytes": (
+            ((_opt_json("cascade/mcu_c_export_footprint_v2.json") or {}).get("runtime_sram_breakdown") or {}).get("total_runtime_sram_bytes")
+        ),
+    }
+
     # --- Check optional MESA status ---
     mesa_dir = base_out / "mesa"
-    mesa_status = "PRESENT" if (mesa_dir.is_dir() and any(mesa_dir.iterdir())) else "PENDING (Phases 7-8)"
+    mesa_status = "PRESENT" if (mesa_dir.is_dir() and any(mesa_dir.iterdir())) else "PENDING (v3.1/v3.2 MESA)"
 
     # Assemble final JSON report
     runtime_sec = round(time.monotonic() - t0, 2)
     report: dict[str, Any] = {
-        "schema_version": "1.0",
+        "schema_version": "2.5",
         "smoke_test": bool(smoke_test),
         "n_boot": n_boot_eff,
+        "n_perm": n_perm_eff,
         "seed": seed,
         "n_subjects": len(subjects_sorted),
         "mesa_status": mesa_status,
@@ -909,10 +1107,15 @@ def run_stats_suite(
         "friedman_omnibus": friedman_results,
         "posthoc_pairwise_holm": posthoc_pairwise,
         "clinical_equity_and_osa_battery": equity,
+        "subgroup_interaction_tests": interaction_tests,
+        "subgroup_ece_audit": subgroup_ece,
+        "optical_value_breakdown_pooled_and_subject": optical_value_breakdown,
+        "probabilistic_sleep_architecture_estimator": arch_estimators,
         "sensitivity_n97_vs_n100": sens_n97,
         "clinical_agreement_icc_loa": clinical_agreement,
         "optimizer_comparison": optimizer_stats,
         "proposition_2_clustered_audit": prop2_audit,
+        "v2_integrated_summaries": v2_integrated,
     }
 
     json_path = stats_dir / "stats_suite_summary.json"
@@ -922,6 +1125,7 @@ def run_stats_suite(
     rows_csv = []
     for mname, ms in method_summaries.items():
         p = ms.get("pooled") or {}
+        p3 = ms.get("parity_3class") or {}
         k4s = ms.get("per_subject_kappa4") or {}
         mfs = ms.get("per_subject_macro_f1") or {}
         tst = ms.get("per_subject_tst_mae_min") or {}
@@ -932,10 +1136,13 @@ def run_stats_suite(
                 "n_epochs": ms.get("n_epochs"),
                 "pooled_k4": p.get("cohen_kappa"),
                 "pooled_mf1": p.get("macro_f1"),
+                "pooled_k3": p3.get("pooled_k3"),
+                "pooled_mf1_3c": p3.get("pooled_mf1_3c"),
                 "subj_k4_mean": k4s.get("mean"),
                 "subj_k4_sd": k4s.get("sd"),
                 "subj_k4_median": k4s.get("median"),
                 "subj_k4_iqr": k4s.get("iqr"),
+                "subj_k3_mean": p3.get("subj_k3_mean"),
                 "subj_mf1_mean": mfs.get("mean"),
                 "subj_mf1_sd": mfs.get("sd"),
                 "tst_mae_mean_min": tst.get("mean"),

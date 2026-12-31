@@ -6,10 +6,10 @@
 ![Target MCU](https://img.shields.io/badge/Target_MCU-ARM_Cortex--M4F-E69F00)
 ![Primary Cohort](https://img.shields.io/badge/DREAMT_v2.2.0-N%3D100-009E73)
 ![External Cohort](https://img.shields.io/badge/NSRR_MESA-v3.1_Next-CC79A7)
-![Release](https://img.shields.io/badge/Release-v2.2.0_(v1.0.0_Frozen)-56B4E9)
-![Tests](https://img.shields.io/badge/pytest-verified-009E73)
+![Release](https://img.shields.io/badge/Release-v2.5.0_Frozen-009E73)
+![Tests](https://img.shields.io/badge/pytest-72%2F72_passing-009E73)
 
-**How much optical sensing does strictly causal wearable sleep staging actually need on a constrained microcontroller?** Continuous wrist PPG LED+AFE operation dominates wearable energy (`77.4 mJ` per 30 s epoch, ~`94.5%` of total subsystem energy). **SleepEnergyMO** addresses this through: (i) a **13-node shared-cost sensor/DSP Energy DAG** that removes additive double-counting, (ii) **strictly causal (`0 s` lookahead) dynamic sensing** with explicit optical warm-up and cold-start HRV buffer-fill accounting, and (iii) **real cross-compiled ARM Cortex-M4F deployment** (`532.7 KB` INT16 Structure-of-Arrays, `0 B` static SRAM).
+**How much optical sensing does strictly causal wearable sleep staging actually need on a constrained microcontroller?** Continuous wrist PPG LED+AFE operation dominates wearable energy (`77.4 mJ` per 30 s epoch, ~`94.5%` of total subsystem energy). **SleepEnergyMO** addresses this through: (i) a **13-node shared-cost sensor/DSP Energy DAG** that removes additive double-counting, (ii) **strictly causal (`0 s` lookahead) dynamic sensing** with dwell locking and cold-start HRV buffer-fill mitigation, and (iii) **real cross-compiled 2-tier ARM Cortex-M4F deployment** (`355,876 B` Flash `[-33.2%]`, complete `31,574 B` runtime SRAM, `14.96/9.98 ms` worst-case latency, and **`25.63 mJ/ep`** at `25 Hz` causal PPG).
 
 ---
 
@@ -28,14 +28,14 @@ Historical linear build tags (`phase0`–`phase6`) are preserved verbatim as ind
 | **`v1.5`** | `phase5a`/`phase5b` | Frozen | Local RTX 4070S & DGX A100 raw-signal/STFT DL baselines on `80,189` identical epochs ([RFC-v1.5](docs/rfcs/RFC-v1.5-local-and-dgx-a100-dl-benchmarks.md)) |
 | **`v1.6`** | `phase6` (`28a5c81`) / `v1.0.0` | Frozen | `N=100` stats suite (`n_boot=5,000`), equity/OSA audit, 8 PNG/PDF figs, 8 `.tex` tables ([RFC-v1.6](docs/rfcs/RFC-v1.6-subject-stats-equity-figures-and-tables.md)) |
 
-### Version 2 Rollup — DREAMT Scientific Upgrades ([docs/releases/v2.md](docs/releases/v2.md), Freeze Target `v2.5.0`)
+### Version 2 Rollup — DREAMT Scientific Upgrades ([docs/releases/v2.md](docs/releases/v2.md), **FROZEN at `v2.5.0`**)
 | Version | Status | Scope & Key Deliverables |
 |---|---|---|
 | **`v2.1`** | **Completed** (`tag: v2.1.0`, [RFC-v2.1](docs/rfcs/RFC-v2.1-cascade-coldstart-and-tier-ablation.md)) | `SIMPLIFY_2TIER` ablation (`ACC → PPG`, `p=0.036244`), `D_min=40` dwell + `blend_t0_short_ppg`, and matched-energy duty curves (`10%–90%`, `63` rows). |
-| **`v2.2`** | **Implemented** (PR #2, [RFC-v2.2](docs/rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md)) | Equal-budget `random_eq25920` (`25,920` evals), CAFS/Greedy-DAG/mRMR/MI/L1/RFE, unified `HV`/`IGD+`/`ε+` (`ref_front=276`), formal DAG & Propositions 1–2 proofs. |
-| **`v2.3`** | Planned ([RFC-v2.3](docs/rfcs/RFC-v2.3-fair-dl-baselines.md)) | Fair non-strawman DGX A100 DL baselines (class-weighted STFT-UNet, non-causal SleepPPG-Net, `3c/4c` parity). |
-| **`v2.4`** | Planned ([RFC-v2.4](docs/rfcs/RFC-v2.4-embedded-full-memory-and-ppk2.md)) | 2-tier Cortex-M4F full runtime SRAM (`-fstack-usage` + ring buffers + latency), causal `64/32/25 Hz` PPG rate sweep, Nordic PPK2 harness. |
-| **`v2.5` (`v2.5.0` Freeze)** | Planned ([RFC-v2.5](docs/rfcs/RFC-v2.5-stats-citations-and-v2-freeze.md)) | Probabilistic sleep-architecture estimator, `Sex×Method`/`OSA×Method` interactions, paired `a11d_entropy_uncal`, verified DOIs, refreshed figs/tables, immutable SHA256 snapshot. |
+| **`v2.2`** | **Implemented** (`tag: v2.2.0`, [RFC-v2.2](docs/rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md)) | Equal-budget `random_eq25920` (`25,920` evals), CAFS/Greedy-DAG/mRMR/MI/L1/RFE, unified `HV`/`IGD+`/`ε+` (`ref_front=276`), formal DAG & Propositions 1–2 proofs. |
+| **`v2.3`** | **Implemented** (`tag: v2.3.0`, [RFC-v2.3](docs/rfcs/RFC-v2.3-fair-dl-baselines.md)) | Fair non-strawman DGX A100 DL baselines (class-weighted STFT-UNet, non-causal SleepPPG-Net, `3c/4c` parity; causal gap `+0.01607`, weighted ECE `0.1137`). |
+| **`v2.4`** | **Implemented** (`tag: v2.4.0`, [RFC-v2.4](docs/rfcs/RFC-v2.4-embedded-full-memory-and-ppk2.md)) | 2-tier Cortex-M4F (`355,876 B` Flash `[-33.2%]`, complete `31,574 B` SRAM, `14.96/9.98 ms` lat), `64/32/25 Hz` causal PPG sweep (`25.63 mJ/ep`, `81.2` watch / `27.1` ring nt), Nordic PPK2 harness. |
+| **`v2.5` (`v2.5.0` Freeze)** | **Frozen** (`v2.5.0`, [RFC-v2.5](docs/rfcs/RFC-v2.5-stats-citations-and-v2-freeze.md)) | `22`-method unified `3c/4c` stats (`n_boot=5,000`), apples-to-apples per-stage F1, sleep-trend estimator, `Sex×Method`/`OSA×Method` interactions, 8 polished figs + 8 `.tex` tables, immutable SHA256 snapshot. |
 
 ### Version 3 Rollup — 100% NSRR MESA External Validation ([docs/releases/v3.md](docs/releases/v3.md), Freeze Target `v3.2.0`)
 | Version | Status | Scope & Key Deliverables |

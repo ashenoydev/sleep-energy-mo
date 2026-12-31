@@ -17,6 +17,19 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ---
 
+## [2.5.0] - 2026-12-31 — Version 2 Freeze: Unified 3c/4c Stats, Interaction Tests, Polished 8 Figs/8 Tables & Snapshot ([`RFC-v2.5`](docs/rfcs/RFC-v2.5-stats-citations-and-v2-freeze.md))
+Final DREAMT release freeze (`OUTPUT_DIR/releases/v2.5.0/`, `30` files, `3.5 MB`, `29/29` SHA256 OK; `72/72` pytest; MESA labels untouched, `1,237/1,835` EDFs on disk).
+- **Added**: `src/eval/v25_upgrades.py`, `tests/test_v25_report.py` (+7 unit tests), unified `3c/4c` parity (`22` methods), zero-retraining checkpoint reconstruction for `static_tier0/1/2` pooled & subject-mean per-stage F1, probabilistic vs. hard-label vs. fold-isolated training-mean sleep-trend estimator, formal `Sex×Method` & `OSA×Method` interaction tests, subgroup ECE.
+- **Verified Headline Deltas vs. `v1.0.0` (`v1.6`)**:
+  - `A11b_v2_dwell` a priori `-0.02` NI margin: vs. `Full-77` `med_dK=+0.00939, p_NI=0.00144` (PASS); vs. `static_tier2` `med_dK=-0.00546, p_NI=0.03267` (PASS).
+  - Apples-to-apples REM F1 (`P/S`): `static_tier0` `0.063/0.042` → `A11b_v2_dwell` `0.292/0.200` → `static_tier2` `0.342/0.238` (`5.4x` pooled gain).
+  - Sleep-trend `TST` MAE (`static_tier2`): `hard=45.63 m` / `prob=47.09 m` vs. fold-isolated `trainmean=60.31 m`.
+  - Interactions (`v2_dwell − T2`): `Sex×Method` `perm_p=0.5001` (`55F/45M`), `OSA×Method` `perm_p=0.7309` (`26 <5 vs 25 >=30`).
+- **Visual QA Fixes**: `make_figures.py` Fig 1A leader arrows & 6-col curve legend, Fig 3C `d_min_ppg` `[20,40,60]` assertion, Fig 6A bottom-whitespace box, Fig 8A CD label spacing, Fig 8B `20%`-only `A11b v2 dwell` bars (`-0.10673/-0.10778`) & `ylim(-0.130,0.004)`, Fig 7/8 title paren fix; `make_latex_tables.py` `\bnan\b` regex fix.
+- **Editorial Closeout**: Updated `docs/related_work.md` (`7` `[VERIFY_DOI_BEFORE_SUBMIT]` items), `docs/SAQC_TO_JOURNAL_DELTA.md` (Paper-to-Paper Difference Matrix), `docs/limitations.md`, `docs/TRIPOD_AI_CHECKLIST.md`, `docs/releases/v2.md`, `README.md`, and `docs/PROJECT_STATE.md`.
+
+---
+
 ## [2.4.0] - 2026-12-31 — 2-Tier Cortex-M4F Full Runtime SRAM, Causal PPG Rate Sweep & PPK2 Harness ([`RFC-v2.4`](docs/rfcs/RFC-v2.4-embedded-full-memory-and-ppk2.md))
 Full 100-subject / 5-fold / 80,189-epoch `hw_sweep` completed (`188.66 s`, `OUTPUT_DIR/hw_sweep/hw_sweep_summary.json`, `OUTPUT_DIR/cascade/mcu_c_export_footprint_v2.json`; `65 passed`; `PPK2 PENDING`). MESA untouched.
 - **Added**: `src/energy/sampling_sweep.py`, `firmware/nrf52840_bench/{main_bench.c,Makefile,README_PPK2_PROTOCOL.md}`, `tests/test_embedded_v2.py`, `main.py --stage hw_sweep`, upgraded `scripts/import_ppk2.py` (mean±SD multi-run parser + auto-swap).
