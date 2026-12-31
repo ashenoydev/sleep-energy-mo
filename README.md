@@ -12,6 +12,7 @@
 - **Phase 4B (Diagnostics, Robustness, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
 - **Phase 5A (`dl_local` — Local RTX 4070 SUPER Sequence DL Baselines & Raw 64 Hz Export)**: Complete (tagged `phase5a`, commit `56e24df`).
 - **Phase 5B (`dgx_bundle` — Standalone DGX Raw-Signal & Spectrogram SOTA Baselines)**: Complete (tagged `phase5b`, commit `3fc2831`).
+- **Phase 6 (`report` — Subject-Level Statistical Engine, 8 Publication Figures, 8 Booktabs LaTeX Tables & Docs)**: Complete (pending commit).
 - Nordic PPK2 hardware power measurements (`PENDING`) and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
@@ -50,7 +51,7 @@ SleepEnergyMO/
 │   ├── models/                  # temporal_smoother.py, baselines.py, sanity_checks.py (2), dl_feature_seq.py (5A)
 │   ├── search/                  # operators.py, mofs.py (Phase 3B)
 │   ├── cascade/                 # tiers.py, gate.py, simulate.py (4A), audits_and_robustness.py (4B)
-│   └── eval/                    # metrics.py (Phase 2); reporting planned
+│   └── eval/                    # metrics.py (2), stats_suite.py, make_figures.py, make_latex_tables.py (Phase 6)
 ├── scripts/
 │   ├── setup_workspace.py       # Creates workspace subfolders and .stignore files
 │   ├── check_system.sh          # Checks GPU persistence, sleep targets, disk, ARM GCC, .venv
@@ -565,7 +566,7 @@ Phase 5B builds and runs a standalone, zero-Syncthing-dependency Docker training
 - [`dgx_bundle/dgx_sync.sh`](dgx_bundle/dgx_sync.sh) & [`dgx_bundle/README_DGX.md`](dgx_bundle/README_DGX.md): Password-free SSH/`rsync --info=progress2 --human-readable` helper (`init_remote`, `push_code`, `push_data`, `pull_results`, `mirror_light`) and step-by-step DGX Docker runbook (`chmod 700` remote dirs, idle GPU/MIG pinning, `--net=host --dns`).
 
 ### Verified Phase 5B Results (5 Outer Folds, `100` Subjects / `80,189` Epochs, DGX CUDA `bfloat16`)
-- **Run Environment**: DGX CUDA GPU (`bfloat16` AMP; exact GPU/MIG model string not stored in `metrics_dgx.json`) | **Total Wall**: **`3,129.87 s` (`52m10s`)** | **Peak VRAM**: **`29,870.95 MB`** | **SHA256**: `57a527b6...` OK
+- **Run Environment**: **`NVIDIA A100-SXM4-40GB`** (`40 GB`, `bfloat16` AMP; `metrics_dgx.json` omitted device string, recorded from verified run metadata) | **Total Wall**: **`3,129.87 s` (`52m10s`)** | **Peak VRAM**: **`29,870.95 MB`** | **SHA256**: `57a527b6...` OK
 - **Causality Self-Test (`atol=1e-4`, fp32 eval)**: `SleepPPGNet_Causal_BVP` **`PASS`** (`past_diff=0.0`, `future_diff=0.3375`) | `SleepPPGNet_Causal_BVP_ACC` **`PASS`** (`past_diff=0.0`, `future_diff=0.3919`) | `STFT_UNet_BVP_ACC` **`PASS`** (`past_diff=0.6286`, `future_diff=0.8291`)
 - **Convergence & Anti-Strawman Diagnostics (5-Fold Best Epochs / Avg Train−Val Gaps)**:
   - `SleepPPGNet_Causal_BVP`: best ep `[32, 37, 48, 32, 37]` | avg tr−val κ₄ gap **`+0.0425`**, loss gap **`+0.0471`** | temps `[1.162, 0.960, 1.164, 1.031, 0.783]`
@@ -590,6 +591,10 @@ Phase 5B builds and runs a standalone, zero-Syncthing-dependency Docker training
 
 *\*`532,736 B` is the real compiled ARM Cortex-M4F Flash footprint for all 3 cascade tiers combined (`0 B` static SRAM). †Estimated latency exceeds the `500 ms` per-epoch MCU budget on `nRF52840` (`FP32`: `FAIL`).*
 - **Key Takeaway**: Our strictly causal `532.7 KB` Cortex-M4F LightGBM cascade **strictly Pareto-dominates** well-regularized raw-signal causal DL (`SleepPPGNet_Causal_BVP_ACC`): `A10c_b6` achieves higher pooled κ₄ (`0.3189` vs. `0.3100`), far higher Macro-F1 (`0.4402` vs. `0.3427`), and **`45.4%` lower energy** (`51.69` vs. `94.70 mJ/ep`); `static_tier2` (`0.3376`, `80.29 mJ/ep`) even surpasses the non-causal whole-night `STFT_UNet_BVP_ACC` (`0.3241`, `82.34 mJ/ep`), which fails Flash/SRAM on **both** `nRF52840` and `Apollo4`.
+- **Phase 6 Paired Subject-Level Check (`N=100`, Holm-Bonferroni Wilcoxon)**:
+  - `static_tier2` **significantly outperforms** `SleepPPGNet_Causal_BVP_ACC` (`med Δκ₄ = +0.0317`, `p_holm = 0.0105`, `r_rb = +0.347`) and ties `STFT_UNet_BVP_ACC` (`med Δκ₄ = +0.0045`, `p_holm = 0.9863`).
+  - `A11b_entropy_cal_sqi` ties both `SleepPPGNet_Causal_BVP_ACC` (`med Δκ₄ = +0.0060`, `p_holm = 0.4334`) and `STFT_UNet_BVP_ACC` (`med Δκ₄ = −0.0176`, `p_holm = 0.2363`).
+  - `A10c_time_of_night_b6` ties `SleepPPGNet_Causal_BVP_ACC` (`med Δκ₄ = +0.0081`, `p_holm = 0.6993`) and is borderline vs. `STFT_UNet_BVP_ACC` (`med Δκ₄ = −0.0348`, `p_holm = 0.0591`).
 - **Artifacts & Hygiene**:
   - `OUTPUT_DIR/dl_baselines/` (`20M` total, **zero `.pt` checkpoints** mirrored): `oof_preds_dgx.parquet` (`11.86 MB`, exact 1-to-1 match vs. `dreamt_causal_features.parquet`: `100` subjects / `80,189` epochs / `0` nulls), `metrics_dgx.json`, `flops_dgx.json`.
   - Heavy per-fold checkpoints stay strictly inside `DGX_RESULTS_DIR/checkpoints/`.
@@ -607,6 +612,28 @@ python3 -u dgx_bundle/train_raw_sota.py \
 ./dgx_bundle/dgx_sync.sh init_remote && ./dgx_bundle/dgx_sync.sh push_code && ./dgx_bundle/dgx_sync.sh push_data
 # (See dgx_bundle/README_DGX.md for full docker run --gpus device=$GPU_ID command)
 ./dgx_bundle/dgx_sync.sh pull_results && ./dgx_bundle/dgx_sync.sh mirror_light
+```
+
+## Phase 6: Subject-Level Statistical Engine, 8 Figures, 8 LaTeX Tables & Docs (`report`)
+Phase 6 implements the reviewer-proof statistical engine ([`src/eval/stats_suite.py`](src/eval/stats_suite.py)), all 8 Okabe-Ito colorblind-safe publication figures ([`src/eval/make_figures.py`](src/eval/make_figures.py)), and all 8 booktabs LaTeX tables ([`src/eval/make_latex_tables.py`](src/eval/make_latex_tables.py)) using **the subject (`N=100`) as the sole unit of analysis**, while gracefully labeling MESA cells `PENDING (Phases 7-8)`.
+
+### Verified Phase 6 Headline Results (`n_boot=5,000`, `5.38 s`, `OUTPUT_DIR/stats/`)
+- **Primary Non-Inferiority (`δ = −0.02` subj κ₄) & TST TOST (`±5.0 min`)**:
+  - `A11b` vs. `Full-77` (`32.4%` energy savings): `med = −0.00342`, CI `[−0.02158, +0.01545]`, `p_NI = 0.0236` (`FAIL`, lower CI `< −0.02`) | TST `−2.0m`, `p_TOST = 0.0296` (`PASS`).
+  - `A11b` vs. `static_tier2`: `med = −0.01856`, CI `[−0.03143, −0.00613]`, `p_NI = 0.5192` (`FAIL`) | TST `−0.75m`, `p_TOST = 0.0035` (`PASS`).
+  - `A10c` vs. `Full-77` (`36.9%` energy savings): `med = −0.02340`, `p_NI = 0.3127` (`FAIL`) | TST `−0.5m`, `p_TOST = 0.0076` (`PASS`).
+  - `A10c` vs. `static_tier2`: `med = −0.02346`, `p_NI = 0.8520` (`FAIL`) | TST `+0.25m`, `p_TOST = 6.45e-7` (`PASS`).
+- **Head-to-Head `A11b` vs. `A10c` (subject-wise `N=100`)**: `κ₄ med = +0.01707` (`mean = +0.00879`, CI `[−0.00249, +0.01953]`, `p = 0.1458`, `r_rb = +0.168`).
+- **Friedman Omnibus**: κ₄ `χ² = 93.20` (`p = 1.24e-15`, `CD = 1.5098`), MF1 `p = 9.51e-32`, TST `p = 1.43e-5`, SE `p = 1.49e-5`.
+- **Sensitivity `N=97` vs. `N=100`** (excl. `S027, S048, S077`): Δκ₄ = `+0.00025` (Full-77), `+0.00083` (`A11b`), `+0.00085` (`static_tier2`), `+0.00175` (`A10c`), `+0.00303` (`SleepPPGNet_BVP_ACC`), `+0.00454` (`STFT_UNet`).
+- **OSA AHI vs. `A11b` PPG Duty**: Spearman **`r = −0.2260`** (`p = 0.0238`; Kruskal across bins `p = 0.3585`).
+- **Optimizer Stability (`raw / modality / DSP-node` Jaccard | per-seed HV)**: `nsga2` `0.225 / 0.876 / 0.696 | 0.3127` | `moead` `0.270 / 1.000 / 0.830 | 0.3138` | `random` (1-seed `8,239` evals) `— / 0.683 / 0.599 | 0.3059`.
+- **Outputs**: `OUTPUT_DIR/figures/fig{1..8}_*.{png,pdf}` (`16` files, `2.2 MB`), `OUTPUT_DIR/tables/table{1..8}_*.tex` (`32 KB`, `journal` track ready), `OUTPUT_DIR/stats/{stats_suite_summary.json, method_metrics_pooled_and_subject.csv}`.
+
+### Running Phase 6
+```bash
+python3 -u main.py --stage report --config configs/full_pipeline.yaml --smoke-test
+python3 -u main.py --stage report --config configs/full_pipeline.yaml --venue-track journal
 ```
 
 ## CLI Stages

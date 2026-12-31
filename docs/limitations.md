@@ -1,5 +1,12 @@
 # Limitations
 
-- Phase 0 scaffold only; empirical results, Pareto fronts, and cross-dataset scores are `PENDING`.
-- Datasheet energy constants in `configs/energy.yaml` and `configs/mcu_profiles/*.yaml` are `ASSUMPTION` values until verified against official datasheets and bench measurements (`PENDING`).
-- MESA PSG files are still downloading at Phase 0 initialization.
+1. **Single Apnea-Clinic Discovery Cohort (DREAMT v2.2.0)**: `N=100` subjects (`80,189` valid epochs) from an apnea-clinic population; external validation on MESA is **`PENDING (Phases 7-8)`**.
+2. **Phase-1 Upstream Alignment Discontinuities**: Phase-1 alignment reduced `mixed_epochs` from `12,816 -> 233`, with 3 subjects (`S027`, `S048`, `S077`) showing upstream offset discontinuities. Phase 6 includes an `N=97` vs. `N=100` sensitivity check.
+3. **Analytical Energy Model & Platform Floors**: All energy and battery-life numbers carry the stamp `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER`. Datasheet constants are `ASSUMPTION` until cross-checked against vendor PDFs; Nordic PPK2 traces are `PENDING`. Platform overhead floors (`+0 / +50 / +100 uW`) model unmeasured BLE/PMIC/RTC quiescent loads.
+4. **Phase 3B Optimizer Disclosures**: `random` baseline used `8,239` 1-seed evaluations vs. `25,920` 3-seed evaluations for NSGA-II and MOEA/D. Table 4 reports both per-seed HV and 3-seed cumulative HV alongside raw feature (`0.225`/`0.270`), modality-level, and DSP-node-level Jaccard stability. Additive vs. DAG energy ranking disagreed significantly (Kendall-$\tau = 0.76853$, `28/45` dominated).
+5. **Phase 4A/4B Cascade Trade-Offs (Honest Findings)**:
+   - `A10c_time_of_night_b6` (`51.69 mJ/ep`, `1.81` warmups/night, `3.39%` T2 buffer-fill) slightly outperformed `A11b_entropy_cal_sqi` (`55.37 mJ/ep`, `12.36` warmups/night, `21.43%` T2 buffer-fill) on pooled HMM $\kappa_4$ (`0.3189` vs. `0.3157`) and energy, highlighting the real cold-start buffer-fill tax of dynamic PPG switching.
+   - `static_tier1` (`2.05 mJ/ep`, HMM $\kappa_4=0.2758$) slightly trailed `static_tier0` (`0.37 mJ/ep`, HMM $\kappa_4=0.2787$).
+   - `A11c_voi_utility` stayed near-always-on (`96.6%` T2, `77.78 mJ/ep`).
+   - Under `20%` motion+drift perturbation, `A11b` showed larger worst-case CVaR-10% drop (`-0.0575`) than `A10c` (`-0.0338`) and `static_tier2` (`-0.0423`).
+6. **Phase 5A/5B Deep Learning Trade-Offs**: Local feature-sequence DL ran on `RTX 4070 SUPER` (`177.2 MB` VRAM, `141.4s`); DGX raw-signal SOTA ran on `NVIDIA A100-SXM4-40GB` (`29,871 MB` peak VRAM, `52m10s`, `bf16` AMP). Raw-signal DL baselines suffered ~`0.09–0.10` Macro-F1 loss on rare Deep (N3) / REM stages relative to LightGBM/HMM models, and either violated the `<=500 ms` MCU streaming latency budget (`SleepPPGNet_Causal`: `1,682–1,712 ms`) or hard SRAM limits (`CNNBiGRU`: `140.1%` nRF52840; `STFT_UNet`: `1,484.4%` nRF52840 / `375.0%` Apollo4).

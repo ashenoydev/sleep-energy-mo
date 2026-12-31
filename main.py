@@ -77,6 +77,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="For --stage features: extract non-causal sosfiltfilt + whole-night z cache for Ablation A12.",
     )
+    parser.add_argument(
+        "--venue-track",
+        choices=("journal", "conference"),
+        default="journal",
+        help="For --stage report: LaTeX table formatting track.",
+    )
     return parser
 
 
@@ -331,6 +337,54 @@ def main(argv: list[str] | None = None) -> int:
                     "runtime_sec": summary["runtime_sec"],
                     "oof_preds_path": summary["oof_preds_path"],
                     "summary_json": str(out_dir / "dl_baselines" / "dl_local_summary.json"),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.stage == "report":
+        import json
+
+        from src.eval.make_figures import run_make_figures
+        from src.eval.make_latex_tables import run_make_latex_tables
+        from src.eval.stats_suite import run_stats_suite
+        from src.utils.progress import enable_live_console
+
+        enable_live_console()
+        stats_rep = run_stats_suite(
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            smoke_test=args.smoke_test,
+            seed=seed,
+        )
+        figs = run_make_figures(
+            output_dir=out_dir,
+            data_dir=data_dir,
+            stats_report=stats_rep,
+            smoke_test=args.smoke_test,
+        )
+        tbls = run_make_latex_tables(
+            output_dir=out_dir,
+            stats_report=stats_rep,
+            venue_track=args.venue_track,
+            smoke_test=args.smoke_test,
+        )
+        print("=== report Summary ===")
+        print(
+            json.dumps(
+                {
+                    "smoke_test": args.smoke_test,
+                    "venue_track": args.venue_track,
+                    "n_boot": stats_rep["n_boot"],
+                    "n_methods": len(stats_rep["method_summaries"]),
+                    "n_figures": len(figs),
+                    "n_tables": len(tbls),
+                    "mesa_status": stats_rep["mesa_status"],
+                    "stats_json": str(out_dir / "stats" / "stats_suite_summary.json"),
+                    "figures_dir": str(out_dir / "figures"),
+                    "tables_dir": str(out_dir / "tables"),
                 },
                 indent=2,
             )
