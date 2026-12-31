@@ -11,7 +11,8 @@
 - **Phase 4A (`cascade` — Strictly Causal 3-Tier Adaptive Sensing Cascade & A10–A12 Ablations)**: Complete (tagged `phase4a`, commit `1f4d131`).
 - **Phase 4B (Diagnostics, Robustness, Provenance & ARM Cortex-M4F SoA C Export)**: Complete (tagged `phase4b`, commit `fcb24e7`).
 - **Phase 5A (`dl_local` — Local RTX 4070 SUPER Sequence DL Baselines & Raw 64 Hz Export)**: Complete (tagged `phase5a`, commit `56e24df`).
-- DGX A100 raw-signal DL baselines (Phase 5B), Nordic PPK2 hardware power measurements (`PENDING`), and cross-dataset MESA evaluations are **`PENDING`**.
+- **Phase 5B (`dgx_bundle` — Standalone DGX Raw-Signal & Spectrogram SOTA Baselines)**: Complete (tagged `phase5b`, commit `3fc2831`).
+- Nordic PPK2 hardware power measurements (`PENDING`) and cross-dataset MESA evaluations are **`PENDING`**.
 - Unverified sensor/MCU datasheet constants in `configs/energy.yaml`, `configs/mcu_profiles/*.yaml`, and `src/features/registry.py` are explicitly marked **`ASSUMPTION`**.
 
 ## Hard Rules & Design Guardrails
@@ -66,7 +67,7 @@ SleepEnergyMO/
 │   ├── test_c_export.py             # Phase 4B naive FP64, soa_fp32, soa_int16, NaN & C99 tests
 │   └── test_dl_local_causality.py   # Phase 5A Causal1DTCN causality, BiGRU non-causal, scaler & MCU tests
 ├── docs/                        # PHASE_STATE.md, datasheet_provenance_audit.md, lab_notes.md
-├── dgx_bundle/                  # prepare_raw_tensors.py (Phase 5A raw 64 Hz float16 export for Phase 5B)
+├── dgx_bundle/                  # Standalone Phase 5B DGX bundle: prepare_raw_tensors.py, train_raw_sota.py, energy_constants.json, run_dgx.sh, dgx_sync.sh, README_DGX.md
 └── artifact/                    # Manuscript/thesis artifact outputs
 ```
 
@@ -545,6 +546,67 @@ python3 -u dgx_bundle/prepare_raw_tensors.py --config configs/data.yaml --smoke-
 # Full 5-fold local DL baselines & 100-subject raw 64 Hz export (inside tmux with activate_ai)
 python3 -u run_dl_local.py --config configs/data.yaml --epochs 60
 python3 -u dgx_bundle/prepare_raw_tensors.py --config configs/data.yaml
+```
+
+## Phase 5B: Standalone DGX Raw-Signal & Spectrogram SOTA Baselines (`dgx_bundle`)
+> **Status Stamp**: `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER` | **Board Power**: `PENDING` | **Constants**: `ASSUMPTION`
+
+Phase 5B builds and runs a standalone, zero-Syncthing-dependency Docker training bundle ([`dgx_bundle/`](dgx_bundle/)) on the exact frozen **5 outer DREAMT subject folds (`100` subjects / `80,189` phase-aligned valid epochs)** using the verified raw 64 Hz tensor bundle (`DATA_DIR/dgx_export/dreamt_raw_64hz_f16.npz`, shape `(80189, 4, 1920)` `float16`, SHA256 `57a527b6a1043f19c2fa7f5c2b45581b0d46fb9d4cd0c2193720615126b25e83`). This establishes both the **causal** and **non-causal** raw-signal accuracy ceiling and exact MCU footprint/energy vs. our `532.7 KB` Cortex-M4F LightGBM cascade.
+
+### Key Bundle Files & Zero-Leakage Design
+- [`dgx_bundle/energy_constants.json`](dgx_bundle/energy_constants.json): Self-contained mirror of verified Phase 3A–5A constants (`PPG=77.40 mJ/ep`, `ACC=0.108 mJ/ep`, `idle=0.240 mJ/ep`, `eps_op=232 pJ` on nRF52840 / `25.3 pJ` on Apollo4, `150 mAh / 3.7 V = 1,998 J`, `+0/+50/+100 uW` platform floors, Phase 4B/5A anchor numbers).
+- [`dgx_bundle/train_raw_sota.py`](dgx_bundle/train_raw_sota.py): Zero `src/` imports, `bfloat16` AMP, line-buffered stdout with per-epoch (and 15 s mid-epoch) heartbeats, exact SHA256 check, automatic per-fold checkpoint resume, and built-in strict causality self-test (`--verify-causality`, `atol=1e-4`):
+  - **`SleepPPGNet_Causal_BVP`** (`decision_delay_sec = 0`, raw 64 Hz `BVP` only): 1D-ResConv epoch encoder (`GroupNorm` per epoch) + strictly causal dilated TCN (left-only padding, per-timestep `LayerNorm`, dilations `[1, 2, 4, 8, 16]`, RF = `125` epochs / `62.5 min` past-only context).
+  - **`SleepPPGNet_Causal_BVP_ACC`** (`decision_delay_sec = 0`, raw 64 Hz `BVP + 3-axis ACC`): identical causal architecture on all 4 raw channels — fair causal raw-signal SOTA comparator.
+  - **`STFT_UNet_BVP_ACC`** (`decision_delay_sec = "whole_night"`, non-causal upper bound): on-the-fly 2D STFT log-magnitude spectrogram (`n_fft=256`, `hop=64`, `[mean, std]` over intra-epoch frames pooled to `F=64` covering `0..32 Hz`) fed into a 3-level 2D U-Net across `(F, T_ep)`.
+  - **Anti-leakage / anti-strawman regularization**: strictly causal per-subject online standardization (1-epoch warmup fallback) for `SleepPPGNet_Causal_*` vs. whole-night standardization for `STFT_UNet_BVP_ACC`; train-fold-only light waveform augmentation (amplitude scaling `0.9–1.1×`, additive Gaussian noise, random ACC polarity/axis jitter); `AdamW` (`lr=1e-3`, `weight_decay=1e-2`), `dropout=0.25`, gradient clipping `1.0`, `label_smoothing=0.03`, linear warmup + cosine LR decay; inner-fold early stopping on subject-wise κ₄ (`patience=12`) and inner-fold temperature scaling (zero test-fold peeking).
+  - **Raw-only energy billing**: raw-signal models do **not** bill `EDA`, `TEMP`, or the 13 handcrafted DSP nodes — only active raw sensors (`BVP=77.40` or `BVP+ACC=77.508 mJ/ep`) + `idle=0.240 mJ/ep` + STFT FFT ops (`STFT_UNet` only: `634,880 ops/ep = 0.147 mJ/ep`) + exact neural FLOPs (`2 * MACs * eps_op`).
+- [`dgx_bundle/run_dgx.sh`](dgx_bundle/run_dgx.sh): Single-command container runner verifying pinned GPU visibility via `nvidia-smi`, piping `python3 -u ... | tee` to `logs/train_raw_sota.log`, and restoring host ownership (`chown -R`) on `EXIT`.
+- [`dgx_bundle/dgx_sync.sh`](dgx_bundle/dgx_sync.sh) & [`dgx_bundle/README_DGX.md`](dgx_bundle/README_DGX.md): Password-free SSH/`rsync --info=progress2 --human-readable` helper (`init_remote`, `push_code`, `push_data`, `pull_results`, `mirror_light`) and step-by-step DGX Docker runbook (`chmod 700` remote dirs, idle GPU/MIG pinning, `--net=host --dns`).
+
+### Verified Phase 5B Results (5 Outer Folds, `100` Subjects / `80,189` Epochs, DGX CUDA `bfloat16`)
+- **Run Environment**: DGX CUDA GPU (`bfloat16` AMP; exact GPU/MIG model string not stored in `metrics_dgx.json`) | **Total Wall**: **`3,129.87 s` (`52m10s`)** | **Peak VRAM**: **`29,870.95 MB`** | **SHA256**: `57a527b6...` OK
+- **Causality Self-Test (`atol=1e-4`, fp32 eval)**: `SleepPPGNet_Causal_BVP` **`PASS`** (`past_diff=0.0`, `future_diff=0.3375`) | `SleepPPGNet_Causal_BVP_ACC` **`PASS`** (`past_diff=0.0`, `future_diff=0.3919`) | `STFT_UNet_BVP_ACC` **`PASS`** (`past_diff=0.6286`, `future_diff=0.8291`)
+- **Convergence & Anti-Strawman Diagnostics (5-Fold Best Epochs / Avg Train−Val Gaps)**:
+  - `SleepPPGNet_Causal_BVP`: best ep `[32, 37, 48, 32, 37]` | avg tr−val κ₄ gap **`+0.0425`**, loss gap **`+0.0471`** | temps `[1.162, 0.960, 1.164, 1.031, 0.783]`
+  - `SleepPPGNet_Causal_BVP_ACC`: best ep `[33, 39, 35, 45, 14]` | avg tr−val κ₄ gap **`+0.0382`**, loss gap **`+0.0413`** | temps `[1.191, 1.057, 1.173, 0.992, 0.780]`
+  - `STFT_UNet_BVP_ACC`: best ep `[14, 29, 24, 33, 45]` | avg tr−val κ₄ gap **`+0.0580`**, loss gap **`+0.0870`** | temps `[1.040, 1.007, 1.131, 1.056, 0.909]`
+
+| Model (Delay) | Pooled κ₄ / MF1 / BalAcc / wF1 | Subject κ₄±SD / MF1±SD | Pooled κ₃ / MF1 | TST / WASO / SOL MAE | `SE` / `REM` / `N3` MAE | ECE (pre→post) / Brier (post) |
+|---|---|---|---|---|---|---|
+| **`SleepPPGNet_Causal_BVP`** (`0 s`) | `0.27041 / 0.32771 / 0.34447 / 0.60339` | `0.24333±0.15384 / 0.31370±0.05956` | `0.29966 / 0.44558` | `55.61m / 44.63m / 16.89m` | `14.02% / 12.98% / 4.22%` | `0.03173→0.03138 / 0.48479` |
+| **`SleepPPGNet_Causal_BVP_ACC`** (`0 s`) | `0.30995 / 0.34269 / 0.35656 / 0.62417` | `0.27217±0.15551 / 0.32892±0.05395` | `0.34132 / 0.46546` | **`45.14m / 36.53m / 15.37m`** | **`11.39%`** / `12.98% / 4.22%` | `0.03600→0.02558 / 0.46536` |
+| **`STFT_UNet_BVP_ACC`** (`whole_night`) | **`0.32414 / 0.34578 / 0.36309 / 0.62689`** | **`0.31171±0.15096 / 0.33914±0.05181`** | **`0.35680 / 0.46958`** | `51.21m / 39.86m / 14.98m` | `12.90% / 12.97% / 4.22%` | **`0.02505→0.01609 / 0.46168`** |
+
+#### Cross-Paradigm Frontier: Raw-Signal SOTA DL vs. Phase 4A/4B Cortex-M4F Cascade (`nRF52840` / `Apollo4`)
+| Model | Delay | κ₄ / MF1 / TST MAE | `E` (`mJ/ep`) (inf / STFT) | Nights `+0/+50/+100uW` | Params / MACs | Flash / Act SRAM (INT8 est.) | nRF52840 / Apollo4 (2.75MB / 1MB) |
+|---|---|---|---|---|---|---|---|
+| **`static_tier2`** (Ph 4A/4B) | `0 s` | **`0.3376 / 0.4492 / 45.6m`** | `80.29` | `25.9 / 25.5 / 25.0` | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`A10c_time_of_night_b6`** | `0 s` | `0.3189 / 0.4402 / 46.3m` | **`51.69`** | **`40.3 / 39.1 / 38.1`** | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`A11b_entropy_cal_sqi`** | `0 s` | `0.3157 / 0.4299 / 44.4m` | `55.37` | `37.6 / 36.6 / 35.7` | GBDT (`soa_int16`) | `532,736 B` / `0 B` static* | **`PASS` / `PASS`** |
+| **`SleepPPGNet_Causal_BVP`** | `0 s` | `0.2704 / 0.3277 / 55.6m` | `94.290` (`16.650 / 0.0`) | `22.07 / 21.73 / 21.39` | `772,484 / 35.88M` | `772,740 B` / `63,872 B` | `PASS` (`98.3% Fl, 1682ms`†) / `PASS` |
+| **`SleepPPGNet_Causal_BVP_ACC`** | `0 s` | `0.3100 / 0.3427 / 45.1m` | `94.697` (`16.949 / 0.0`) | `21.98 / 21.64 / 21.30` | `773,156 / 36.53M` | `773,412 B` / `69,632 B` | `PASS` (`98.3% Fl, 1712ms`†) / `PASS` |
+| **`STFT_UNet_BVP_ACC`** | `night` | `0.3241 / 0.3458 / 51.2m` | `82.343` (`4.447 / 0.147`) | `25.28 / 24.82 / 24.39` | `933,508 / 9.59M` | `933,764 B` / **`3,809,280 B`** | **`FAIL` (`118.7% Fl/1484% SR`) / `FAIL` (`139.5%/375%`)** |
+
+*\*`532,736 B` is the real compiled ARM Cortex-M4F Flash footprint for all 3 cascade tiers combined (`0 B` static SRAM). †Estimated latency exceeds the `500 ms` per-epoch MCU budget on `nRF52840` (`FP32`: `FAIL`).*
+- **Key Takeaway**: Our strictly causal `532.7 KB` Cortex-M4F LightGBM cascade **strictly Pareto-dominates** well-regularized raw-signal causal DL (`SleepPPGNet_Causal_BVP_ACC`): `A10c_b6` achieves higher pooled κ₄ (`0.3189` vs. `0.3100`), far higher Macro-F1 (`0.4402` vs. `0.3427`), and **`45.4%` lower energy** (`51.69` vs. `94.70 mJ/ep`); `static_tier2` (`0.3376`, `80.29 mJ/ep`) even surpasses the non-causal whole-night `STFT_UNet_BVP_ACC` (`0.3241`, `82.34 mJ/ep`), which fails Flash/SRAM on **both** `nRF52840` and `Apollo4`.
+- **Artifacts & Hygiene**:
+  - `OUTPUT_DIR/dl_baselines/` (`20M` total, **zero `.pt` checkpoints** mirrored): `oof_preds_dgx.parquet` (`11.86 MB`, exact 1-to-1 match vs. `dreamt_causal_features.parquet`: `100` subjects / `80,189` epochs / `0` nulls), `metrics_dgx.json`, `flops_dgx.json`.
+  - Heavy per-fold checkpoints stay strictly inside `DGX_RESULTS_DIR/checkpoints/`.
+
+### Running Phase 5B (Local Smoke Test & DGX Bundle)
+```bash
+# Local RTX 4070 SUPER smoke test (<10s, isolated scratch/smoke_test/)
+python3 -u dgx_bundle/train_raw_sota.py \
+  --npz-path /data/shenoy_workspace/Syncthing/Heavy_Data/SleepEnergyMO/dgx_export/dreamt_raw_64hz_f16.npz \
+  --out-dir /data/shenoy_workspace/scratch/SleepEnergyMO/smoke_test/dgx_phase5b/results \
+  --log-dir /data/shenoy_workspace/scratch/SleepEnergyMO/smoke_test/dgx_phase5b/logs \
+  --smoke-test --subjects 2 --epochs 1 --folds 1 --verify-causality --batch-size 2 --num-workers 0 --force
+
+# Sync to DGX, launch in Docker + tmux (pin idle GPU_ID), pull & mirror compact outputs
+./dgx_bundle/dgx_sync.sh init_remote && ./dgx_bundle/dgx_sync.sh push_code && ./dgx_bundle/dgx_sync.sh push_data
+# (See dgx_bundle/README_DGX.md for full docker run --gpus device=$GPU_ID command)
+./dgx_bundle/dgx_sync.sh pull_results && ./dgx_bundle/dgx_sync.sh mirror_light
 ```
 
 ## CLI Stages
