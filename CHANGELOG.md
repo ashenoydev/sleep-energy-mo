@@ -17,6 +17,16 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ---
 
+## [2.4.0] - 2026-12-31 — 2-Tier Cortex-M4F Full Runtime SRAM, Causal PPG Rate Sweep & PPK2 Harness ([`RFC-v2.4`](docs/rfcs/RFC-v2.4-embedded-full-memory-and-ppk2.md))
+Full 100-subject / 5-fold / 80,189-epoch `hw_sweep` completed (`188.66 s`, `OUTPUT_DIR/hw_sweep/hw_sweep_summary.json`, `OUTPUT_DIR/cascade/mcu_c_export_footprint_v2.json`; `65 passed`; `PPK2 PENDING`). MESA untouched.
+- **Added**: `src/energy/sampling_sweep.py`, `firmware/nrf52840_bench/{main_bench.c,Makefile,README_PPK2_PROTOCOL.md}`, `tests/test_embedded_v2.py`, `main.py --stage hw_sweep`, upgraded `scripts/import_ppk2.py` (mean±SD multi-run parser + auto-swap).
+- **2-Tier Cortex-M4F `soa_int16` vs. `v1.4` 3-Tier (`532,736 B`)**: Flash **`355,876 B`** (`-176,860 B` / **`-33.2%`**; nRF avail `45.25%` PASS, Apollo4 avail `20.11%` PASS); `100.0%` class match (`dK=0.0`, `ΔECE=0.00530` T0 / `0.00123` T2).
+- **Complete Runtime SRAM**: **`31,574 B`** (`0 B` static + `236 B` stack `*.su` + `22,784 B` rings + `8,522 B` scratchpad + `32 B` HMM/gate) → nRF **`12.04%` PASS** / Apollo4 1 MB **`3.01%` PASS**.
+- **Mean / Worst-Case Latency**: nRF `64 MHz` T0 `3.58/3.91 ms`, T2 `13.76/14.07 ms`, both **`14.96 ms` PASS**; Apollo4 `96 MHz` both **`9.98 ms` PASS**.
+- **Causal PPG Rate Sweep (`sosfilt` + floor index)**: `64 Hz` κ₄=`0.31169` (`52.944 mJ/ep`) → `32 Hz` `0.31206` (`30.536 mJ/ep`) → **`25 Hz` `0.31224`** (`25.634 mJ/ep`, `-51.6%`, SQI `99.26%`); `25 Hz` `A11b_v2_dwell` nights (`+0/+50/+100 µW`, 8 h): watch `81.19/76.70/72.68`, ring `27.06/25.57/24.23`.
+
+---
+
 ## [2.3.0] - 2026-12-31 — Fair Non-Strawman DGX A100 DL Parity ([`RFC-v2.3`](docs/rfcs/RFC-v2.3-fair-dl-baselines.md))
 Verified 5-fold run on **`NVIDIA A100-SXM4-40GB`** (`3,270.82 s`, peak VRAM `29,869.58 MB`, `OUTPUT_DIR/dl_baselines_v2/metrics_dgx_v2.json`, `oof_preds_dgx_v2.parquet` = `80,189` ep / `100` subj / `0` nulls, `SHA256: 57a527b6...`). Frozen `v1.5` outputs and MESA untouched.
 - **Added**: `dgx_bundle/train_raw_sota.py` (`--mode v2_fair`, `SymmetricTCNBlock`, `SleepPPGNetNonCausal`, fold-isolated `inv_sqrt_ce` & optional focal loss, exact `gpu_name`, separated `memory_status` vs. `latency_status_500ms`), `dgx_bundle/run_dgx_v2.sh`, `dgx_sync.sh` (`pull_results_v2`/`mirror_light_v2`), `tests/test_dgx_v2_fair.py` (`60 passed`).
