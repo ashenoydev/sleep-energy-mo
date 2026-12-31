@@ -2,9 +2,9 @@
 
 ## Release Architecture & Rollups
 - **Version 1 — Frozen Core ([`docs/releases/v1.md`](releases/v1.md)):** `v1.0`–`v1.6` (`tag: v1.0.0`, preserves legacy `phase0`–`phase6`; snapshot `OUTPUT_DIR/releases/v1.0.0/`).
-- **Version 2 — DREAMT Upgrades ([`docs/releases/v2.md`](releases/v2.md)):** **`v2.1`** completed (`tag: v2.1.0`), **`v2.2`** implemented (`mofs_v2_summary.json` complete, PR #2 `3d5cab8`); `v2.3`–`v2.5` planned toward **`v2.5.0` Freeze**.
+- **Version 2 — DREAMT Upgrades ([`docs/releases/v2.md`](releases/v2.md)):** **`v2.1`** (`v2.1.0`), **`v2.2`** (`v2.2.0`, PR #2 `3d5cab8`), **`v2.3`** (`v2.3.0`, A100 DL parity complete); `v2.4`–`v2.5` planned toward **`v2.5.0` Freeze**.
 - **Version 3 — NSRR MESA ([`docs/releases/v3.md`](releases/v3.md)):** `v3.1`–`v3.2` planned toward **`v3.2.0` Freeze** (held untouched until `v2.5.0`).
-- **Active Next RFC:** [`RFC-v2.3`](rfcs/RFC-v2.3-fair-dl-baselines.md) (Fair non-strawman DGX A100 DL parity).
+- **Active Next RFC:** [`RFC-v2.4`](rfcs/RFC-v2.4-embedded-full-memory-and-ppk2.md) (2-tier MCU runtime SRAM + PPG rate sweep + PPK2).
 - **Env / Cohort:** `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj (`55F/45M`, `49/100` zero-N3) / `80,189` ep / `77` causal feat (`mixed 12,816→233`; offset flags `S027, S048, S077`; split SHA256 `6b0000a3...`).
 
 ## `v1.0`–`v1.6` Frozen Metrics (`v1.0.0`, `N=100`, `80,189` Epochs)
@@ -26,8 +26,11 @@
 ## `v2.2` Implemented (`v2.2.0`, `OUTPUT_DIR/search_v2/`, [`RFC-v2.2`](rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md))
 - **Unified Reference (`[1.0, 1.5, 1.05]`, `ref_front=276`, `15,956.82 s`):** `moead` `hv=0.167208` (`igd+=0.025908`) | `nsga2` `hv=0.166500` (**`igd+=0.023658`**) | `random_eq25920` `0.157469` (`igd+=0.044671`) | `greedy_dag_alpha` `0.134091` | `cafs_greedy` `0.113609` | `mi_topk` `0.112489` | `mrmr` `0.105017` | `rfe` `0.052917` | `l1_topk` `0.033632`.
 
+## `v2.3` Implemented (`v2.3.0`, `OUTPUT_DIR/dl_baselines_v2/`, [`RFC-v2.3`](rfcs/RFC-v2.3-fair-dl-baselines.md))
+- **DGX `NVIDIA A100-SXM4-40GB` (`3,270.82 s`, `100` subj / `80,189` ep / `0` nulls):** `SleepPPGNet_Causal_Weighted` κ₄=`0.31135`, MF1=`0.35506` (`3c`: `0.34695`/`0.47432`, ECE=`0.11373`, `94.70 mJ`, Mem PASS/Lat FAIL) | `STFT_UNet_Weighted` κ₄=`0.31021`, MF1=`0.34254` (`82.34 mJ`, Mem FAIL/Lat PASS) | `SleepPPGNet_NonCausal_BVP_ACC` κ₄=`0.32602` (`+0.01607` vs causal), MF1=`0.34612` (`3c`: `0.35878`/`0.47043`, ECE=`0.01721`, `98.63%` nRF SRAM, Lat FAIL).
+
 ## `v3.1`–`v3.2` MESA Download Status (Untouched Until `v2.5.0` Freeze)
 - `1,151` EDFs / `1,030` matched of `1,835` official overlap rows; `2,056` NSRR XMLs + `2,159` actigraphy + overlap CSV ready (`MESA_DIR`).
 
 ## Open TODOs
-- Run `v2.3` (fair DGX DL parity), `v2.4` (2-tier MCU runtime SRAM + PPG rate sweep + PPK2), and `v2.5` (`v2.5.0` Freeze + DOIs + `a11d_entropy_uncal` paired test).
+- Run `v2.4` (2-tier MCU runtime SRAM + PPG rate sweep + PPK2) and `v2.5` (`v2.5.0` Freeze + DOIs + `a11d_entropy_uncal` paired test).

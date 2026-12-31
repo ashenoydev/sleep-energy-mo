@@ -86,10 +86,40 @@ SCHEME_N3_INDEX = {
     "secondary_5class": 3,
 }
 
-MODEL_CHOICES = (
+MODEL_CHOICES_V1 = (
     "SleepPPGNet_Causal_BVP",
     "SleepPPGNet_Causal_BVP_ACC",
     "STFT_UNet_BVP_ACC",
+)
+MODEL_CHOICES_V2 = (
+    "SleepPPGNet_Causal_Weighted",
+    "STFT_UNet_Weighted",
+    "SleepPPGNet_NonCausal_BVP_ACC",
+)
+MODEL_CHOICES = MODEL_CHOICES_V1 + MODEL_CHOICES_V2
+
+MODEL_IS_CAUSAL = {
+    "SleepPPGNet_Causal_BVP": True,
+    "SleepPPGNet_Causal_BVP_ACC": True,
+    "STFT_UNet_BVP_ACC": False,
+    "SleepPPGNet_Causal_Weighted": True,
+    "STFT_UNet_Weighted": False,
+    "SleepPPGNet_NonCausal_BVP_ACC": False,
+}
+
+MODEL_DEFAULT_LOSS = {
+    "SleepPPGNet_Causal_BVP": "ce",
+    "SleepPPGNet_Causal_BVP_ACC": "ce",
+    "STFT_UNet_BVP_ACC": "ce",
+    "SleepPPGNet_Causal_Weighted": "inv_sqrt_ce",
+    "STFT_UNet_Weighted": "inv_sqrt_ce",
+    "SleepPPGNet_NonCausal_BVP_ACC": "ce",
+}
+
+LATENCY_LIMIT_MS = 500.0
+FRAMING_NOTE_V2 = (
+    "Matched-cohort causal vs. non-causal embedded accuracy-energy-memory frontier; "
+    "NOT a claim to beat raw-signal SOTA on accuracy."
 )
 
 
@@ -425,6 +455,106 @@ def compute_5class_presence_note(y5: np.ndarray) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Class weighting & focal loss helpers (fit strictly on outer train fold)
+# ---------------------------------------------------------------------------
+
+
+def compute_inv_sqrt_class_weights(
+    y_train: np.ndarray,
+    num_classes: int = 4,
+) -> np.ndarray:
+    """Compute mean-normalized inverse-sqrt class weights on training labels only.
+
+    Ignores IGNORE_INDEX entries. Returns float32 array of shape (num_classes,).
+    """
+    yt = np.asarray(y_train, dtype=np.int64).reshape(-1)
+    yt = yt[(yt >= 0) & (yt < num_classes) & (yt != IGNORE_INDEX)]
+    if yt.size == 0:
+        return np.ones((num_classes,), dtype=np.float32)
+    counts = np.bincount(yt, minlength=num_classes).astype(np.float64)
+    n_total = float(yt.size)
+    raw = np.sqrt(n_total / (float(num_classes) * np.maximum(counts, 1.0)))
+    # Normalize so mean weight across classes equals 1.0
+    norm = raw / max(float(np.mean(raw)), _EPS)
+    return norm.astype(np.float32)
+
+
+def focal_cross_entropy(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    weight: torch.Tensor | None = None,
+    gamma: float = 2.0,
+    label_smoothing: float = 0.0,
+    ignore_index: int = IGNORE_INDEX,
+) -> torch.Tensor:
+    """Multi-class focal loss over flattened (N, C) logits and (N,) targets."""
+    valid = targets != ignore_index
+    if not torch.any(valid):
+        return logits.sum() * 0.0
+    logits_v = logits[valid]
+    targets_v = targets[valid]
+    log_probs = F.log_softmax(logits_v, dim=-1)
+    probs = torch.exp(log_probs)
+    ce_per_tok = F.nll_loss(
+        log_probs,
+        targets_v,
+        weight=None,
+        reduction="none",
+    )
+    if label_smoothing > 0.0:
+        n_cls = logits_v.shape[-1]
+        smooth_loss = -log_probs.mean(dim=-1)
+        ce_per_tok = (1.0 - label_smoothing) * ce_per_tok + label_smoothing * smooth_loss
+    pt = probs.gather(1, targets_v.unsqueeze(1)).squeeze(1).clamp(min=1e-7, max=1.0)
+    focal_factor = (1.0 - pt) ** float(gamma)
+    loss_tok = focal_factor * ce_per_tok
+    if weight is not None:
+        w_tok = weight[targets_v]
+        loss_tok = loss_tok * w_tok
+        return loss_tok.sum() / w_tok.sum().clamp(min=_EPS)
+    return loss_tok.mean()
+
+
+def compute_loss(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    loss_name: str,
+    class_weight: torch.Tensor | None,
+    label_smoothing: float,
+    focal_gamma: float = 2.0,
+) -> torch.Tensor:
+    flat_logits = logits.reshape(-1, logits.shape[-1])
+    flat_y = targets.reshape(-1)
+    if loss_name == "ce":
+        return F.cross_entropy(
+            flat_logits,
+            flat_y,
+            ignore_index=IGNORE_INDEX,
+            label_smoothing=label_smoothing,
+        )
+    if loss_name == "inv_sqrt_ce":
+        return F.cross_entropy(
+            flat_logits,
+            flat_y,
+            weight=class_weight,
+            ignore_index=IGNORE_INDEX,
+            label_smoothing=label_smoothing,
+        )
+    if loss_name == "focal":
+        return focal_cross_entropy(
+            flat_logits,
+            flat_y,
+            weight=class_weight,
+            gamma=focal_gamma,
+            label_smoothing=label_smoothing,
+            ignore_index=IGNORE_INDEX,
+        )
+    raise ValueError(f"Unknown loss_name: {loss_name}")
+
+
+# ---------------------------------------------------------------------------
 # Standardization (strictly causal online vs. non-causal per-night)
 # ---------------------------------------------------------------------------
 
@@ -697,6 +827,104 @@ class SleepPPGNetCausal(nn.Module):
 
 
 # ---------------------------------------------------------------------------
+# Model 3 (v2_fair): SleepPPGNet_NonCausal_BVP_ACC (symmetric dilated TCN)
+# ---------------------------------------------------------------------------
+
+
+class SymmetricTCNBlock(nn.Module):
+    """Non-causal symmetric (bidirectional) dilated residual TCN block."""
+
+    def __init__(self, channels: int, kernel_size: int = 3, dilation: int = 1, dropout: float = 0.25) -> None:
+        super().__init__()
+        if kernel_size % 2 == 0:
+            raise ValueError(f"SymmetricTCNBlock requires odd kernel_size, got {kernel_size}")
+        pad = ((kernel_size - 1) * dilation) // 2
+        self.conv1 = nn.Conv1d(channels, channels, kernel_size=kernel_size, dilation=dilation, padding=pad)
+        self.norm1 = nn.LayerNorm(channels)
+        self.drop1 = nn.Dropout(dropout)
+        self.conv2 = nn.Conv1d(channels, channels, kernel_size=kernel_size, dilation=dilation, padding=pad)
+        self.norm2 = nn.LayerNorm(channels)
+        self.drop2 = nn.Dropout(dropout)
+        self.act = nn.GELU()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.conv1(x)
+        h = self.norm1(h.transpose(1, 2)).transpose(1, 2)
+        h = self.drop1(self.act(h))
+        h = self.conv2(h)
+        h = self.norm2(h.transpose(1, 2)).transpose(1, 2)
+        h = self.drop2(self.act(h))
+        return x + h
+
+
+class SleepPPGNetNonCausal(nn.Module):
+    """Whole-night non-causal SleepPPG-Net reference (symmetric dilated residual convs).
+
+    Matches SleepPPGNetCausal parameter count & MACs 1-to-1 while allowing
+    bidirectional future+past context across the full night (IEEE JBHI 2023 reference).
+    """
+
+    is_causal: bool = False
+    decision_delay_sec: int | str = "whole_night"
+
+    def __init__(
+        self,
+        in_channels: int = 4,
+        num_classes: int = 4,
+        d_model: int = 128,
+        kernel_size: int = 3,
+        dilations: tuple[int, ...] = (1, 2, 4, 8, 16),
+        dropout: float = 0.25,
+    ) -> None:
+        super().__init__()
+        self.in_channels = in_channels
+        self.d_model = d_model
+        self.kernel_size = kernel_size
+        self.dilations = tuple(dilations)
+        self.receptive_field_epochs = 1 + 2 * (kernel_size - 1) * sum(self.dilations)
+
+        self.epoch_enc = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=7, stride=2, padding=3, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+            ResConvBlock1d(32, 48, kernel_size=5, stride=2, dropout=dropout * 0.5),
+            ResConvBlock1d(48, 64, kernel_size=5, stride=2, dropout=dropout * 0.5),
+            ResConvBlock1d(64, 96, kernel_size=5, stride=2, dropout=dropout * 0.6),
+            ResConvBlock1d(96, 128, kernel_size=3, stride=2, dropout=dropout * 0.6),
+        )
+        self.epoch_proj = nn.Sequential(
+            nn.Linear(256, d_model),
+            nn.LayerNorm(d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.tcn = nn.Sequential(
+            *[
+                SymmetricTCNBlock(d_model, kernel_size=kernel_size, dilation=d, dropout=dropout)
+                for d in self.dilations
+            ]
+        )
+        self.head = nn.Sequential(
+            nn.LayerNorm(d_model),
+            nn.Dropout(dropout),
+            nn.Linear(d_model, num_classes),
+        )
+
+    def encode_epochs(self, x_flat: torch.Tensor) -> torch.Tensor:
+        h = self.epoch_enc(x_flat)
+        h_avg = h.mean(dim=-1)
+        h_max = h.amax(dim=-1)
+        return self.epoch_proj(torch.cat([h_avg, h_max], dim=-1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, t, c, sig_len = x.shape
+        x_flat = x.reshape(bsz * t, c, sig_len)
+        emb = self.encode_epochs(x_flat).reshape(bsz, t, self.d_model)
+        h = self.tcn(emb.transpose(1, 2)).transpose(1, 2)
+        return self.head(h)
+
+
+# ---------------------------------------------------------------------------
 # Model 2: STFT_UNet_BVP_ACC (2D STFT Spectrogram U-Net, non-causal)
 # ---------------------------------------------------------------------------
 
@@ -815,9 +1043,11 @@ class STFTUNet2D(nn.Module):
 def build_model(model_name: str, *, dropout: float = 0.25) -> tuple[nn.Module, tuple[int, ...], bool]:
     if model_name == "SleepPPGNet_Causal_BVP":
         return SleepPPGNetCausal(in_channels=1, dropout=dropout), (0,), False
-    if model_name == "SleepPPGNet_Causal_BVP_ACC":
+    if model_name in ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted"):
         return SleepPPGNetCausal(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
-    if model_name == "STFT_UNet_BVP_ACC":
+    if model_name == "SleepPPGNet_NonCausal_BVP_ACC":
+        return SleepPPGNetNonCausal(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
+    if model_name in ("STFT_UNet_BVP_ACC", "STFT_UNet_Weighted"):
         return STFTUNet2D(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
     raise ValueError(f"Unknown model: {model_name}")
 
@@ -828,13 +1058,18 @@ def build_model(model_name: str, *, dropout: float = 0.25) -> tuple[nn.Module, t
 
 
 @torch.no_grad()
-def verify_causality_all(device: torch.device, *, atol: float = 1e-4) -> dict[str, Any]:
+def verify_causality_all(
+    device: torch.device,
+    *,
+    models: tuple[str, ...] | list[str] = MODEL_CHOICES_V1,
+    atol: float = 1e-4,
+) -> dict[str, Any]:
     """Perturb future epochs t+1..T in fp32 eval mode and verify strict causality."""
     seed_everything(123)
     t_len = 24
     cut = 10
     results: dict[str, Any] = {}
-    for mname in MODEL_CHOICES:
+    for mname in models:
         model, ch_idx, _ = build_model(mname, dropout=0.0)
         model = model.to(device=device, dtype=torch.float32).eval()
         c = len(ch_idx)
@@ -946,7 +1181,7 @@ def compute_energy_and_mcu_footprint(
     flash_int8_model = n_params * 1 + 256
 
     # Peak activation SRAM estimate
-    if model_name in ("SleepPPGNet_Causal_BVP", "SleepPPGNet_Causal_BVP_ACC"):
+    if model_name in ("SleepPPGNet_Causal_BVP", "SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted"):
         in_ch = 1 if model_name == "SleepPPGNet_Causal_BVP" else 4
         # Raw 1-epoch input buffer + stem output + TCN causal ring buffer
         raw_buf_elems = in_ch * 1920
@@ -955,6 +1190,14 @@ def compute_energy_and_mcu_footprint(
         ring_elems = ring_frames * 128
         act_elems = raw_buf_elems + stem_peak_elems + ring_elems
         buffering_note = f"1-ep raw ({in_ch}x1920) + ResConv peak + causal ring buffer ({ring_frames}x128)"
+    elif model_name == "SleepPPGNet_NonCausal_BVP_ACC":
+        # Non-causal bidirectional TCN must buffer full-night epoch embeddings
+        t = int(typical_night_epochs)
+        raw_buf_elems = 4 * 1920
+        stem_peak_elems = 48 * 960
+        seq_elems = t * 128
+        act_elems = raw_buf_elems + stem_peak_elems + seq_elems
+        buffering_note = f"1-ep raw (4x1920) + ResConv peak + whole-night embedding buffer (T={t}x128)"
     else:
         # Whole-night 2D spectrogram + U-Net encoder skip tensors
         t = int(typical_night_epochs)
@@ -966,47 +1209,8 @@ def compute_energy_and_mcu_footprint(
     sram_fp32_act = int(act_elems * 4)
     sram_int8_act = int(act_elems * 1)
 
-    # MCU Fit Checks (nRF52840 + Apollo4 datasheet 2752 KB + conservative Apollo4 1 MB check)
-    mcus = energy_const["mcu_profiles"]
-    fit_checks: dict[str, Any] = {}
-    for pname in ("nrf52840", "apollo4"):
-        p = mcus[pname]
-        base_flash = float(p["firmware_base_flash_kb"]) * 1024.0
-        limit_flash = float(p["flash_kb"]) * 1024.0
-        base_sram = float(p["rtos_ble_sram_kb"]) * 1024.0
-        work_sram = float(p["working_memory_sram_kb"]) * 1024.0
-        limit_sram = float(p["sram_kb"]) * 1024.0
-        avail_flash = max(limit_flash - base_flash, 1.0)
-
-        entry: dict[str, Any] = {
-            "flash_limit_bytes": int(limit_flash),
-            "sram_limit_bytes": int(limit_sram),
-            "firmware_base_flash_bytes": int(base_flash),
-        }
-        for prec, mf, ma in (("int8", flash_int8_model, sram_int8_act), ("fp32", flash_fp32_model, sram_fp32_act)):
-            tf = base_flash + mf
-            ts = base_sram + work_sram + ma
-            row = {
-                "model_flash_bytes": int(mf),
-                "total_flash_bytes": int(tf),
-                "flash_util_total_pct": round(100.0 * tf / limit_flash, 2),
-                "flash_util_avail_pct": round(100.0 * mf / avail_flash, 2),
-                "act_sram_bytes": int(ma),
-                "total_sram_bytes": int(ts),
-                "sram_util_pct": round(100.0 * ts / limit_sram, 2),
-                "pass_flash": bool(tf <= limit_flash),
-                "pass_sram": bool(ts <= limit_sram),
-                "status": "PASS" if (tf <= limit_flash and ts <= limit_sram) else "FAIL",
-            }
-            if pname == "apollo4":
-                lim_1mb = float(p.get("conservative_sram_check_kb", 1024.0)) * 1024.0
-                row["sram_util_1mb_pct"] = round(100.0 * ts / lim_1mb, 2)
-                row["pass_sram_1mb"] = bool(ts <= lim_1mb)
-                row["status_1mb_sram"] = "PASS" if (tf <= limit_flash and ts <= lim_1mb) else "FAIL"
-            entry[prec] = row
-        fit_checks[pname] = entry
-
     # Exact raw-signal 5-component energy anatomy (nRF52840 primary basis)
+    mcus = energy_const["mcu_profiles"]
     nrf = mcus["nrf52840"]
     eps_op_mj = float(nrf["eps_op_pj"]) * 1e-9  # pJ -> mJ
     sensors = energy_const["sensors_mj_per_epoch"]
@@ -1014,8 +1218,8 @@ def compute_energy_and_mcu_footprint(
     acc_mj = 0.0 if model_name == "SleepPPGNet_Causal_BVP" else float(sensors["ACC_mj"])
     idle_mj = float(energy_const["idle_mj_per_epoch"]["nrf52840"])
 
-    # STFT FFT DSP ops for Model 2 ONLY (raw-signal models do NOT bill 13 handcrafted DSP nodes!)
-    if model_name == "STFT_UNet_BVP_ACC":
+    # STFT FFT DSP ops for U-Net models ONLY (raw-signal models do NOT bill 13 handcrafted DSP nodes!)
+    if model_name in ("STFT_UNet_BVP_ACC", "STFT_UNet_Weighted"):
         # 4 channels, 31 frames per 30 s epoch (n_fft=256, hop=64), real FFT ~ 2.5*N*log2(N)
         stft_ops_per_ep = int(4 * 31 * (2.5 * 256 * 8))  # 634,880 ops
         stft_dsp_mj = float(stft_ops_per_ep) * eps_op_mj
@@ -1039,6 +1243,56 @@ def compute_energy_and_mcu_footprint(
     # Latency estimate on nRF52840 (64 MHz, 1.5 cycles/op)
     total_cycles = float(flops + stft_ops_per_ep) * float(nrf["cycles_per_op"])
     latency_ms = total_cycles / (float(nrf["clock_mhz"]) * 1000.0)
+    pass_latency_500ms = bool(latency_ms <= LATENCY_LIMIT_MS)
+    latency_status_500ms = "PASS" if pass_latency_500ms else "FAIL"
+
+    # MCU Fit Checks (nRF52840 + Apollo4 datasheet 2752 KB + conservative Apollo4 1 MB check)
+    # Keep memory_status strictly separate from latency_status_500ms for transparent reporting.
+    fit_checks: dict[str, Any] = {}
+    for pname in ("nrf52840", "apollo4"):
+        p = mcus[pname]
+        base_flash = float(p["firmware_base_flash_kb"]) * 1024.0
+        limit_flash = float(p["flash_kb"]) * 1024.0
+        base_sram = float(p["rtos_ble_sram_kb"]) * 1024.0
+        work_sram = float(p["working_memory_sram_kb"]) * 1024.0
+        limit_sram = float(p["sram_kb"]) * 1024.0
+        avail_flash = max(limit_flash - base_flash, 1.0)
+
+        entry: dict[str, Any] = {
+            "flash_limit_bytes": int(limit_flash),
+            "sram_limit_bytes": int(limit_sram),
+            "firmware_base_flash_bytes": int(base_flash),
+        }
+        for prec, mf, ma in (("int8", flash_int8_model, sram_int8_act), ("fp32", flash_fp32_model, sram_fp32_act)):
+            tf = base_flash + mf
+            ts = base_sram + work_sram + ma
+            mem_ok = bool(tf <= limit_flash and ts <= limit_sram)
+            row = {
+                "model_flash_bytes": int(mf),
+                "total_flash_bytes": int(tf),
+                "flash_util_total_pct": round(100.0 * tf / limit_flash, 2),
+                "flash_util_avail_pct": round(100.0 * mf / avail_flash, 2),
+                "act_sram_bytes": int(ma),
+                "total_sram_bytes": int(ts),
+                "sram_util_pct": round(100.0 * ts / limit_sram, 2),
+                "pass_flash": bool(tf <= limit_flash),
+                "pass_sram": bool(ts <= limit_sram),
+                "memory_status": "PASS" if mem_ok else "FAIL",
+                "status": "PASS" if mem_ok else "FAIL",
+            }
+            if pname == "nrf52840":
+                row["latency_limit_ms"] = LATENCY_LIMIT_MS
+                row["est_epoch_latency_ms"] = round(latency_ms, 3)
+                row["pass_latency_500ms"] = pass_latency_500ms
+                row["latency_status_500ms"] = latency_status_500ms
+                row["pass_mem_and_latency"] = bool(mem_ok and pass_latency_500ms)
+            if pname == "apollo4":
+                lim_1mb = float(p.get("conservative_sram_check_kb", 1024.0)) * 1024.0
+                row["sram_util_1mb_pct"] = round(100.0 * ts / lim_1mb, 2)
+                row["pass_sram_1mb"] = bool(ts <= lim_1mb)
+                row["status_1mb_sram"] = "PASS" if (tf <= limit_flash and ts <= lim_1mb) else "FAIL"
+            entry[prec] = row
+        fit_checks[pname] = entry
 
     return {
         **prof_macs,
@@ -1049,6 +1303,9 @@ def compute_energy_and_mcu_footprint(
         "buffering_note": buffering_note,
         "stft_dsp_ops_per_epoch": stft_ops_per_ep,
         "est_epoch_latency_ms_nrf52840": round(latency_ms, 3),
+        "latency_limit_ms": LATENCY_LIMIT_MS,
+        "pass_latency_500ms_nrf52840": pass_latency_500ms,
+        "latency_status_500ms_nrf52840": latency_status_500ms,
         "mcu_fit_checks": fit_checks,
         "energy_anatomy_mj_per_epoch": {
             "optical_ppg_led_afe_mj": round(ppg_mj, 6),
@@ -1280,6 +1537,8 @@ def train_one_model_fold(
     weight_decay: float,
     dropout: float,
     label_smoothing: float,
+    loss_name: str = "ce",
+    focal_gamma: float = 2.0,
     patience: int,
     num_workers: int,
     seed: int,
@@ -1287,6 +1546,14 @@ def train_one_model_fold(
     seed_everything(seed + fold_idx * 17)
     model, ch_idx, has_acc = build_model(model_name, dropout=dropout)
     model = model.to(device)
+
+    # Fit inverse-sqrt class weights STRICTLY on outer-fold training subjects only
+    class_weight_np: np.ndarray | None = None
+    class_weight_t: torch.Tensor | None = None
+    if loss_name in ("inv_sqrt_ce", "focal"):
+        y_tr_only = np.concatenate([n["y4"] for n in tr_nights], axis=0)
+        class_weight_np = compute_inv_sqrt_class_weights(y_tr_only, num_classes=4)
+        class_weight_t = torch.tensor(class_weight_np, dtype=torch.float32, device=device)
 
     tr_ds = RawNightDataset(tr_nights, channel_indices=ch_idx, augment=True, has_acc=has_acc)
     tr_eval_ds = RawNightDataset(tr_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
@@ -1335,11 +1602,13 @@ def train_one_model_fold(
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
                 logits = model(x)
-                loss = F.cross_entropy(
-                    logits.reshape(-1, logits.shape[-1]),
-                    y.reshape(-1),
-                    ignore_index=IGNORE_INDEX,
+                loss = compute_loss(
+                    logits,
+                    y,
+                    loss_name=loss_name,
+                    class_weight=class_weight_t,
                     label_smoothing=label_smoothing,
+                    focal_gamma=focal_gamma,
                 )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
@@ -1407,10 +1676,13 @@ def train_one_model_fold(
     return {
         "model_name": model_name,
         "outer_fold": int(fold_idx),
+        "loss_name": loss_name,
+        "class_weights": [round(float(w), 5) for w in class_weight_np.tolist()] if class_weight_np is not None else None,
         "best_epoch": int(best_ep),
         "temperature": round(float(temp), 5),
         "diagnostics": {
             "best_epoch": int(best_ep),
+            "loss_name": loss_name,
             "train_loss_at_best": round(float(tr_best["loss"]), 5),
             "val_loss_at_best": round(float(va_best["loss"]), 5),
             "train_val_loss_gap": round(float(va_best["loss"] - tr_best["loss"]), 5),
@@ -1433,13 +1705,28 @@ def train_one_model_fold(
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="train_raw_sota.py",
-        description="Standalone DGX A100 Phase 5B raw-signal & spectrogram SOTA baselines.",
+        description="Standalone DGX A100 raw-signal & spectrogram SOTA baselines (v1_legacy / v2_fair).",
     )
+    p.add_argument(
+        "--mode",
+        type=str,
+        default="v1_legacy",
+        choices=["v1_legacy", "v2_fair"],
+        help="v1_legacy reproduces frozen v1.5 (phase5b); v2_fair runs class-weighted + non-causal parity suite.",
+    )
+    p.add_argument(
+        "--loss",
+        type=str,
+        default="auto",
+        choices=["auto", "ce", "inv_sqrt_ce", "focal"],
+        help="Loss override. 'auto' uses MODEL_DEFAULT_LOSS per model.",
+    )
+    p.add_argument("--focal-gamma", type=float, default=2.0, help="Focusing parameter gamma for --loss focal.")
     p.add_argument("--npz-path", type=Path, default=Path("/workspace/SleepEnergyMO/data/dreamt_raw_64hz_f16.npz"))
     p.add_argument("--energy-constants", type=Path, default=Path(__file__).resolve().parent / "energy_constants.json")
-    p.add_argument("--out-dir", type=Path, default=Path("/workspace/SleepEnergyMO/results"))
-    p.add_argument("--log-dir", type=Path, default=Path("/workspace/SleepEnergyMO/logs"))
-    p.add_argument("--models", nargs="+", default=list(MODEL_CHOICES), choices=list(MODEL_CHOICES))
+    p.add_argument("--out-dir", type=Path, default=None, help="Defaults to results/ (v1_legacy) or results_v2/ (v2_fair).")
+    p.add_argument("--log-dir", type=Path, default=None, help="Defaults to logs/ (v1_legacy) or logs_v2/ (v2_fair).")
+    p.add_argument("--models", nargs="+", default=None, choices=list(MODEL_CHOICES))
     p.add_argument("--epochs", type=int, default=50)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=1e-3)
@@ -1462,6 +1749,19 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     args = _build_parser().parse_args(argv)
+    is_v2 = args.mode == "v2_fair"
+
+    if args.models is None:
+        args.models = list(MODEL_CHOICES_V2 if is_v2 else MODEL_CHOICES_V1)
+    if args.out_dir is None:
+        args.out_dir = Path("/workspace/SleepEnergyMO/results_v2" if is_v2 else "/workspace/SleepEnergyMO/results")
+    if args.log_dir is None:
+        args.log_dir = Path("/workspace/SleepEnergyMO/logs_v2" if is_v2 else "/workspace/SleepEnergyMO/logs")
+
+    flops_fname = "flops_dgx_v2.json" if is_v2 else "flops_dgx.json"
+    oof_fname = "oof_preds_dgx_v2.parquet" if is_v2 else "oof_preds_dgx.parquet"
+    metrics_fname = "metrics_dgx_v2.json" if is_v2 else "metrics_dgx.json"
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.log_dir.mkdir(parents=True, exist_ok=True)
     ckpt_dir = args.out_dir / "checkpoints"
@@ -1470,26 +1770,33 @@ def main(argv: list[str] | None = None) -> int:
     seed_everything(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
+    gpu_name = (
+        str(torch.cuda.get_device_name(0))
+        if (device.type == "cuda" and torch.cuda.is_available())
+        else "cpu"
+    )
     print(
-        f"[{_ts()}] Phase 5B train_raw_sota | device={device} | amp_bf16={use_amp} | "
-        f"models={args.models} | epochs={args.epochs} | smoke={args.smoke_test}",
+        f"[{_ts()}] train_raw_sota mode={args.mode} | device={device} ({gpu_name}) | "
+        f"amp_bf16={use_amp} | loss={args.loss} | models={args.models} | "
+        f"epochs={args.epochs} | smoke={args.smoke_test} | out={args.out_dir}",
         flush=True,
     )
     if device.type == "cuda":
         props = torch.cuda.get_device_properties(device)
         print(
-            f"[{_ts()}] GPU: {props.name} | total_vram={props.total_memory / (1024**2):.0f} MB",
+            f"[{_ts()}] GPU: {gpu_name} | total_vram={props.total_memory / (1024**2):.0f} MB",
             flush=True,
         )
 
     causality_report: dict[str, Any] | None = None
     if args.verify_causality or args.smoke_test:
         print(f"[{_ts()}] Running strict causality self-test (atol=1e-4)...", flush=True)
-        causality_report = verify_causality_all(device, atol=1e-4)
+        causality_report = verify_causality_all(device, models=args.models, atol=1e-4)
         for mname, cres in causality_report.items():
             print(
                 f"[{_ts()}]   causality {mname}: {cres['status']} "
-                f"(past_diff={cres['max_abs_diff_past_le_t']}, future_diff={cres['max_abs_diff_future_gt_t']})",
+                f"(is_causal={cres['is_causal']}, past_diff={cres['max_abs_diff_past_le_t']}, "
+                f"future_diff={cres['max_abs_diff_future_gt_t']})",
                 flush=True,
             )
 
@@ -1515,7 +1822,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # Pre-profile exact FLOPs/MACs, Flash/SRAM & raw-signal energy anatomy
     flops_report: dict[str, Any] = {
-        "schema_version": "phase5b_flops_v1",
+        "schema_version": "v2_fair_flops_v1" if is_v2 else "phase5b_flops_v1",
+        "mode": args.mode,
+        "gpu_name": gpu_name,
         "estimate_stamp": energy_const["estimate_stamp"],
         "board_measurement_status": energy_const["board_measurement_status"],
         "models": {},
@@ -1526,16 +1835,17 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"[{_ts()}] Profile {mname}: params={fp['param_count']:,} | macs/ep={fp['macs_per_epoch']:,} | "
             f"total={fp['energy_anatomy_mj_per_epoch']['total_mj_per_epoch']:.3f} mJ/ep | "
-            f"nRF52840(INT8)={fp['mcu_fit_checks']['nrf52840']['int8']['status']} | "
-            f"Apollo4(INT8)={fp['mcu_fit_checks']['apollo4']['int8']['status']}",
+            f"nRF_INT8_mem={fp['mcu_fit_checks']['nrf52840']['int8']['memory_status']} | "
+            f"nRF_lat500ms={fp['latency_status_500ms_nrf52840']} ({fp['est_epoch_latency_ms_nrf52840']:.1f}ms) | "
+            f"Apollo4_INT8_mem={fp['mcu_fit_checks']['apollo4']['int8']['memory_status']}",
             flush=True,
         )
-    atomic_save_json(flops_report, args.out_dir / "flops_dgx.json")
+    atomic_save_json(flops_report, args.out_dir / flops_fname)
 
     # Precompute causal & non-causal standardized subject arrays ONCE
     print(f"[{_ts()}] Standardizing subjects (causal online vs. whole-night)...", flush=True)
-    need_causal = any(m != "STFT_UNet_BVP_ACC" for m in args.models)
-    need_noncausal = any(m == "STFT_UNet_BVP_ACC" for m in args.models)
+    need_causal = any(MODEL_IS_CAUSAL[m] for m in args.models)
+    need_noncausal = any(not MODEL_IS_CAUSAL[m] for m in args.models)
     nights_causal = prepare_standardized_nights(subj_records, all_sids, causal=True) if need_causal else []
     nights_noncausal = prepare_standardized_nights(subj_records, all_sids, causal=False) if need_noncausal else []
     map_causal = {r["subject_id"]: r for r in nights_causal}
@@ -1545,10 +1855,12 @@ def main(argv: list[str] | None = None) -> int:
     oof_master_df: pd.DataFrame | None = None
 
     for mname in args.models:
-        is_causal = mname != "STFT_UNet_BVP_ACC"
+        is_causal = MODEL_IS_CAUSAL[mname]
+        loss_name = MODEL_DEFAULT_LOSS[mname] if args.loss == "auto" else args.loss
         n_map = map_causal if is_causal else map_noncausal
         fold_diags: list[dict[str, Any]] = []
         fold_temps: list[float] = []
+        fold_weights: list[list[float] | None] = []
         chunks_sid, chunks_ep, chunks_fold = [], [], []
         chunks_y4, chunks_y3, chunks_y5 = [], [], []
         chunks_pr, chunks_pc = [], []
@@ -1593,6 +1905,8 @@ def main(argv: list[str] | None = None) -> int:
                     weight_decay=args.weight_decay,
                     dropout=args.dropout,
                     label_smoothing=args.label_smoothing,
+                    loss_name=loss_name,
+                    focal_gamma=args.focal_gamma,
                     patience=args.patience,
                     num_workers=min(args.num_workers, 8),
                     seed=args.seed,
@@ -1601,6 +1915,7 @@ def main(argv: list[str] | None = None) -> int:
 
             fold_diags.append({"outer_fold": int(f_idx), **res["diagnostics"]})
             fold_temps.append(float(res["temperature"]))
+            fold_weights.append(res.get("class_weights"))
             n_te = len(res["test_y4"])
             chunks_sid.append(np.asarray(res["test_subject_id"], dtype=str))
             chunks_ep.append(np.asarray(res["test_epoch_idx"], dtype=np.int64))
@@ -1637,11 +1952,13 @@ def main(argv: list[str] | None = None) -> int:
 
         metrics_models[mname] = {
             "is_causal": is_causal,
+            "loss_name": loss_name,
             "standardization": "causal_online_1ep_warmup" if is_causal else "noncausal_whole_night",
             "decision_delay_sec": 0 if is_causal else "whole_night",
             "n_oof_epochs": int(len(y4_all)),
             "n_oof_subjects": int(len(set(sid_all.tolist()))),
             "fold_temperatures": fold_temps,
+            "fold_class_weights": fold_weights,
             "fold_diagnostics": fold_diags,
             "metrics_4class_raw": m4_raw,
             "metrics_4class_cal": m4_cal,
@@ -1651,9 +1968,11 @@ def main(argv: list[str] | None = None) -> int:
         }
 
         print(
-            f"[{_ts()}] DONE {mname}: pooled k4={m4_cal['pooled']['cohen_kappa']:.4f} | "
+            f"[{_ts()}] DONE {mname} ({loss_name}): pooled k4={m4_cal['pooled']['cohen_kappa']:.4f} | "
             f"subj k4={m4_cal['per_subject_mean']['cohen_kappa']:.4f} | "
-            f"MF1={m4_cal['pooled']['macro_f1']:.4f} | TST={m4_cal['endpoint_mae']['tst_min']:.2f}m | "
+            f"MF1={m4_cal['pooled']['macro_f1']:.4f} | "
+            f"3c k3={m3_cal['pooled']['cohen_kappa']:.4f} MF1={m3_cal['pooled']['macro_f1']:.4f} | "
+            f"TST={m4_cal['endpoint_mae']['tst_min']:.2f}m | "
             f"ECE {m4_raw['calibration']['ece']:.4f}->{m4_cal['calibration']['ece']:.4f}",
             flush=True,
         )
@@ -1668,6 +1987,7 @@ def main(argv: list[str] | None = None) -> int:
                 "y3": y3_all.astype(np.int8),
                 "y5": y5_all.astype(np.int8),
                 f"{mname}_pred4_cal": pred4_cal.astype(np.int8),
+                f"{mname}_pred3_cal": pred3_cal.astype(np.int8),
                 f"{mname}_p0_cal": pc_all[:, 0].astype(np.float32),
                 f"{mname}_p1_cal": pc_all[:, 1].astype(np.float32),
                 f"{mname}_p2_cal": pc_all[:, 2].astype(np.float32),
@@ -1689,19 +2009,22 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     if oof_master_df is not None:
-        oof_path = args.out_dir / "oof_preds_dgx.parquet"
+        oof_path = args.out_dir / oof_fname
         atomic_save_parquet(oof_master_df, oof_path)
     else:
         oof_path = None
 
     metrics_payload = {
-        "schema_version": "phase5b_metrics_v1",
+        "schema_version": "v2_fair_metrics_v1" if is_v2 else "phase5b_metrics_v1",
+        "mode": args.mode,
+        "framing_note": FRAMING_NOTE_V2,
         "smoke_test": bool(args.smoke_test),
         "npz_sha256": bundle["sha256"],
         "n_subjects": bundle["n_subjects"],
         "n_epochs": bundle["n_epochs"],
         "folds_run": [int(f) for f in folds],
         "device": str(device),
+        "gpu_name": gpu_name,
         "amp_dtype": "bfloat16" if use_amp else "float32",
         "peak_vram_mb": round(peak_vram_mb(device), 2),
         "runtime_sec": round(time.monotonic() - t0, 2),
@@ -1709,10 +2032,12 @@ def main(argv: list[str] | None = None) -> int:
         "oof_preds_path": str(oof_path) if oof_path is not None else None,
         "models": metrics_models,
     }
-    atomic_save_json(metrics_payload, args.out_dir / "metrics_dgx.json")
+    atomic_save_json(metrics_payload, args.out_dir / metrics_fname)
 
     compact = {
+        "mode": metrics_payload["mode"],
         "smoke_test": metrics_payload["smoke_test"],
+        "gpu_name": metrics_payload["gpu_name"],
         "runtime_sec": metrics_payload["runtime_sec"],
         "peak_vram_mb": metrics_payload["peak_vram_mb"],
         "causality_self_test": {
@@ -1720,15 +2045,21 @@ def main(argv: list[str] | None = None) -> int:
         },
         "models": {
             m: {
+                "loss": d["loss_name"],
+                "is_causal": d["is_causal"],
                 "pooled_k4": d["metrics_4class_cal"]["pooled"]["cohen_kappa"],
                 "subj_k4": d["metrics_4class_cal"]["per_subject_mean"]["cohen_kappa"],
-                "mf1": d["metrics_4class_cal"]["pooled"]["macro_f1"],
+                "mf1_4c": d["metrics_4class_cal"]["pooled"]["macro_f1"],
+                "pooled_k3": d["metrics_3class_cal"]["pooled"]["cohen_kappa"],
+                "mf1_3c": d["metrics_3class_cal"]["pooled"]["macro_f1"],
                 "tst_mae_m": d["metrics_4class_cal"]["endpoint_mae"]["tst_min"],
                 "ece_pre": d["metrics_4class_raw"]["calibration"]["ece"],
                 "ece_post": d["metrics_4class_cal"]["calibration"]["ece"],
                 "total_mj_ep": d["mcu_footprint_and_energy"]["energy_anatomy_mj_per_epoch"]["total_mj_per_epoch"],
-                "nrf52840_int8": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["nrf52840"]["int8"]["status"],
-                "apollo4_int8": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["apollo4"]["int8"]["status"],
+                "nrf52840_int8_mem": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["nrf52840"]["int8"]["memory_status"],
+                "nrf52840_lat_500ms": d["mcu_footprint_and_energy"]["latency_status_500ms_nrf52840"],
+                "est_lat_ms": d["mcu_footprint_and_energy"]["est_epoch_latency_ms_nrf52840"],
+                "apollo4_int8_mem": d["mcu_footprint_and_energy"]["mcu_fit_checks"]["apollo4"]["int8"]["memory_status"],
             }
             for m, d in metrics_models.items()
         },

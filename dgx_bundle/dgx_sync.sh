@@ -14,7 +14,7 @@ REMOTE_ROOT="${DGX_ROOT:-/home/adithyam25-27/SleepEnergyMO}"
 
 MODE="${1:-}"
 if [[ -z "${MODE}" ]]; then
-  echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light}" >&2
+  echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2}" >&2
   exit 1
 fi
 
@@ -73,9 +73,33 @@ case "${MODE}" in
     done
     ;;
 
+  pull_results_v2)
+    DEST_V2="${LOCAL_DGX_RESULTS}/v2"
+    mkdir -p "${DEST_V2}"
+    echo "[dgx_sync] Pulling remote results_v2/ -> ${DEST_V2}/ (v1.5 results intact)"
+    rsync -avz --info=progress2 --human-readable \
+      "${REMOTE_HOST}:${REMOTE_ROOT}/results_v2/" \
+      "${DEST_V2}/"
+    ;;
+
+  mirror_light_v2)
+    SRC_V2="${LOCAL_DGX_RESULTS}/v2"
+    DEST="${LOCAL_OUTPUT_DIR}/dl_baselines_v2"
+    mkdir -p "${DEST}"
+    echo "[dgx_sync] Mirroring compact v2 artifacts ONLY (ZERO .pt checkpoints) -> ${DEST}/"
+    for fname in oof_preds_dgx_v2.parquet metrics_dgx_v2.json flops_dgx_v2.json; do
+      src="${SRC_V2}/${fname}"
+      if [[ ! -f "${src}" ]]; then
+        echo "ERROR: Missing ${src} — run '$0 pull_results_v2' first." >&2
+        exit 1
+      fi
+      cp -v "${src}" "${DEST}/${fname}"
+    done
+    ;;
+
   *)
     echo "Unknown mode: ${MODE}" >&2
-    echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light}" >&2
+    echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2}" >&2
     exit 1
     ;;
 esac
