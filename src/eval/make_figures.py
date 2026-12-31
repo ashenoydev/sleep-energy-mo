@@ -160,17 +160,40 @@ def _fig1_hero_pareto(
             )
         )
 
+    # Overlay v2.1 matched-energy duty-cycle curves (10%-90%) across the Optical Activation Cliff
+    dcc_p = base_out / "cascade_v2" / "duty_cycle_curves.csv"
+    if dcc_p.is_file():
+        dcc = pd.read_csv(dcc_p)
+        curve_specs = [
+            ("A11b_v2_dwell", "A11b v2 dwell (Dmin=40)", OI_GREEN, "-", 1.6),
+            ("A10c_time_of_night_b6", "A10c B=6 curve", OI_ORANGE, "-.", 1.25),
+            ("periodic_B60", "Periodic B=60", OI_SKY, ":", 1.15),
+            ("periodic_B12", "Periodic B=12", OI_GREY, ":", 1.0),
+            ("random_bernoulli", "Random Bernoulli", "#AAAAAA", "--", 0.9),
+        ]
+        for pol_key, lbl, col, ls, lw in curve_specs:
+            sub_c = dcc[dcc["policy"].astype(str) == pol_key].sort_values("mean_energy_mj_per_epoch")
+            if len(sub_c) >= 2:
+                ax1.plot(
+                    sub_c["mean_energy_mj_per_epoch"], sub_c["pooled_kappa_4"],
+                    color=col, linestyle=ls, linewidth=lw, alpha=0.82, zorder=2, label=lbl,
+                )
+                ax2.plot(
+                    sub_c["mean_energy_mj_per_epoch"], sub_c["tst_mae_min"],
+                    color=col, linestyle=ls, linewidth=lw, alpha=0.82, zorder=2,
+                )
+
     # Cascade & static tier policies from exact cascade_summary.json schema
     cas_specs = [
         ("static_tier0", "Static T0", OI_GREY, "s", 68, False, False, (6, 4), "left", (6, -9), "left", True),
-        ("static_tier1", "Static T1", OI_BLACK, "s", 68, False, False, (6, -11), "left", (6, 5), "left", True),
-        ("static_tier2", "Static T2", OI_BLUE, "D", 82, False, True, (6, 13), "left", (-6, 10), "right", True),
+        ("static_tier1", "Static T1", OI_BLACK, "s", 68, False, False, (6, -12), "left", (6, 5), "left", True),
+        ("static_tier2", "Static T2", OI_BLUE, "D", 82, False, True, (-14, 18), "right", (-8, 12), "right", True),
         ("A10a_periodic_duty", "A10a", "#999999", "o", 46, True, False, (5, -10), "left", (5, 5), "left", True),
         ("A10b_random_duty", "A10b", "#666666", "o", 46, True, False, (-5, -10), "right", (-5, -11), "right", True),
-        ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE, "^", 92, False, True, (-6, 9), "right", (-6, 8), "right", True),
+        ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE, "^", 92, False, True, (-12, -16), "right", (-10, 14), "right", True),
         ("A11a_entropy_cal", "A11a", OI_GREEN, "o", 42, True, False, (6, -12), "left", (0, 0), "left", False),
-        ("A11b_entropy_cal_sqi", "A11b Cascade", OI_GREEN, "*", 175, False, True, (-6, -13), "right", (-7, -10), "right", True),
-        ("A11c_voi_utility", "A11c VOI", OI_SKY, "v", 76, False, False, (-8, 10), "right", (-7, -10), "right", True),
+        ("A11b_entropy_cal_sqi", "A11b (v1.4)", OI_GREEN, "o", 80, True, False, (10, -14), "left", (10, -14), "left", True),
+        ("A11c_voi_utility", "A11c VOI", OI_SKY, "v", 76, False, False, (-26, -16), "right", (-10, -12), "right", True),
         ("A11d_entropy_uncal", "A11d", "#009E73", "o", 40, True, False, (6, 4), "left", (7, -3), "left", True),
     ]
     for key, lbl, col, mk, sz, hol, bld, oa, haa, ob, hab, ann in cas_specs:
@@ -183,18 +206,27 @@ def _fig1_hero_pareto(
                 col, mk, sz, hollow=hol, bold=bld, off_a=oa, ha_a=haa, off_b=ob, ha_b=hab, annotate=ann,
             )
 
+    # Highlight v2.1 A11b_v2_dwell (60% target)
+    v2_cas = _safe_load_json(base_out / "cascade_v2" / "v2_cascade_summary.json").get("a11b_v2_dwell_60pct", {})
+    if v2_cas:
+        _add_pt(
+            "A11b v2 dwell\n(52.5 mJ)", v2_cas.get("mean_energy_mj_per_epoch"),
+            v2_cas.get("pooled_kappa_4"), v2_cas.get("tst_mae_min"),
+            OI_GREEN, "*", 195, bold=True, off_a=(-14, 22), ha_a="right", off_b=(-18, -22), ha_b="right",
+        )
+
     # Full-77 HMM from method_metrics_pooled_and_subject.csv
     if "Full77_lgbm_cal_hmm_fwd" in mdf.index:
         r = mdf.loc["Full77_lgbm_cal_hmm_fwd"]
         _add_pt(
             "Full-77 HMM", 81.902, r["pooled_k4"], r["tst_mae_mean_min"],
-            OI_BLACK, "P", 95, bold=True, off_a=(-7, -11), ha_a="right", off_b=(6, -13), ha_b="left",
+            OI_BLACK, "P", 95, bold=True, off_a=(-14, -22), ha_a="right", off_b=(8, -14), ha_b="left",
         )
 
     # Local DL baselines (exact nested keys)
     for mname, lbl, mk, hol, oa, haa, ob, hab in [
-        ("Causal1DTCN", "Causal1DTCN", "o", False, (-6, -11), "right", (-6, 5), "right"),
-        ("CNNBiGRU", "CNNBiGRU\n(SRAM FAIL)", "X", False, (-8, -14), "right", (-8, -12), "right"),
+        ("Causal1DTCN", "Causal1DTCN", "o", False, (-8, -11), "right", (-8, 6), "right"),
+        ("CNNBiGRU", "CNNBiGRU\n(SRAM FAIL)", "X", False, (8, -24), "left", (-8, -12), "right"),
     ]:
         md = dl_loc.get(mname, {})
         c4 = md.get("metrics_4class_cal", {})
@@ -206,11 +238,11 @@ def _fig1_hero_pareto(
             tst = tst if tst is not None else mdf.loc[mname, "tst_mae_mean_min"]
         _add_pt(lbl, e, k4, tst, OI_VERMILION, mk, 82, hollow=hol, off_a=oa, ha_a=haa, off_b=ob, ha_b=hab)
 
-    # DGX raw-signal SOTA baselines (exact nested keys)
+    # DGX raw-signal SOTA baselines (exact nested keys; generous whitespace with leader arrows)
     for mname, lbl, mk, oa, haa, ob, hab in [
-        ("SleepPPGNet_Causal_BVP", "SleepPPGNet\nBVP (>500ms)", "^", (-4, -18), "center", (-5, 6), "center"),
-        ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet\nBVP+ACC (>500ms)", "^", (-4, 9), "center", (-10, 18), "center"),
-        ("STFT_UNet_BVP_ACC", "STFT-UNet\n(MCU FAIL)", "X", (2, 9), "center", (0, 8), "center"),
+        ("SleepPPGNet_Causal_BVP", "SleepPPGNet\nBVP (>500ms)", "^", (-4, -22), "center", (-5, 8), "center"),
+        ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet\nBVP+ACC (>500ms)", "^", (0, 18), "center", (-10, 18), "center"),
+        ("STFT_UNet_BVP_ACC", "STFT-UNet\n(MCU FAIL)", "X", (4, 44), "center", (0, 9), "center"),
     ]:
         md = dgx_m.get(mname, {})
         fd = dgx_f.get(mname, {})
@@ -225,7 +257,8 @@ def _fig1_hero_pareto(
             tst = tst if tst is not None else mdf.loc[mname, "tst_mae_mean_min"]
         _add_pt(lbl, e, k4, tst, OI_PURPLE, mk, 92, off_a=oa, ha_a=haa, off_b=ob, ha_b=hab)
 
-    # Plot on BOTH panels + explicit non-overlapping annotations
+    # Plot on BOTH panels + explicit non-overlapping annotations with thin leader arrows
+    arrow_kw = dict(arrowstyle="-", color="#777777", lw=0.55, shrinkA=1, shrinkB=3, alpha=0.75)
     for p in pts:
         kw = dict(
             marker=p["marker"], s=p["size"], zorder=5 if p["bold"] else 4,
@@ -237,13 +270,17 @@ def _fig1_hero_pareto(
         ax2.scatter(p["e"], p["tst"], **kw)
         if p["annotate"]:
             weight = "bold" if p["bold"] else "normal"
+            use_arrow_a = (abs(p["off_a"][0]) >= 10 or abs(p["off_a"][1]) >= 14)
+            use_arrow_b = (abs(p["off_b"][0]) >= 10 or abs(p["off_b"][1]) >= 14)
             ax1.annotate(
                 p["label"], (p["e"], p["k4"]), xytext=p["off_a"], textcoords="offset points",
-                fontsize=6.3, fontweight=weight, ha=p["ha_a"], va="center", color="#111111", zorder=6,
+                fontsize=6.2, fontweight=weight, ha=p["ha_a"], va="center", color="#111111", zorder=6,
+                arrowprops=arrow_kw if use_arrow_a else None,
             )
             ax2.annotate(
                 p["label"], (p["e"], p["tst"]), xytext=p["off_b"], textcoords="offset points",
-                fontsize=6.3, fontweight=weight, ha=p["ha_b"], va="center", color="#111111", zorder=6,
+                fontsize=6.2, fontweight=weight, ha=p["ha_b"], va="center", color="#111111", zorder=6,
+                arrowprops=arrow_kw if use_arrow_b else None,
             )
 
     # Dynamic Cascade curve connecting Static T0 -> Static T1 -> A11b -> Static T2
@@ -271,18 +308,22 @@ def _fig1_hero_pareto(
     ax2.set_title("B. Night-Level TST Error vs. Energy")
     ax2.grid(alpha=0.25, lw=0.5)
 
-    # Clean compact legend shared above axes
+    # Clean compact legend shared above axes (includes v2.1 duty-cycle curves!)
     handles = [
-        Line2D([0], [0], marker="*", color="w", markerfacecolor=OI_GREEN, markersize=11, label="A11b Cascade"),
+        Line2D([0], [0], marker="*", color="w", markerfacecolor=OI_GREEN, markersize=11, label="A11b v2 dwell"),
         Line2D([0], [0], marker="^", color="w", markerfacecolor=OI_ORANGE, markersize=8, label="A10c B=6"),
         Line2D([0], [0], marker="D", color="w", markerfacecolor=OI_BLUE, markersize=7, label="Static T2 (NSGA-II)"),
         Line2D([0], [0], marker="P", color="w", markerfacecolor=OI_BLACK, markersize=8, label="Full-77 HMM"),
         Line2D([0], [0], marker="o", color="w", markerfacecolor=OI_VERMILION, markersize=7, label="Local DL"),
-        Line2D([0], [0], marker="^", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="DGX Causal (>500 ms FAIL)"),
-        Line2D([0], [0], marker="X", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="MCU Memory FAIL"),
-        Line2D([0], [0], color=OI_GREEN, ls="--", lw=1.2, label="Cascade trajectory"),
+        Line2D([0], [0], marker="^", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="DGX (>500ms FAIL)"),
+        Line2D([0], [0], marker="X", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="MCU Mem FAIL"),
+        Line2D([0], [0], color=OI_GREEN, ls="-", lw=1.6, label="A11b v2 curve"),
+        Line2D([0], [0], color=OI_ORANGE, ls="-.", lw=1.25, label="A10c B=6 curve"),
+        Line2D([0], [0], color=OI_SKY, ls=":", lw=1.2, label="Periodic B=60"),
+        Line2D([0], [0], color=OI_GREY, ls=":", lw=1.0, label="Periodic B=12"),
+        Line2D([0], [0], color="#AAAAAA", ls="--", lw=1.0, label="Random Bernoulli"),
     ]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.00), ncol=4, fontsize=7.5, frameon=True)
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.01), ncol=6, fontsize=6.8, frameon=True)
 
     # Top axis: projected battery nights (150 mAh LiPo, +0 uW floor)
     for ax in (ax1, ax2):
@@ -330,21 +371,19 @@ def _fig2_energy_anatomy(base_out: Path, fig_dir: Path) -> dict[str, Any]:
     )
 
     bars = [
+        ("A11b v2 dwell\n25 Hz PPG", {"opt": 22.74, "lp": 2.10, "dsp": 0.08, "feat": 0.03, "inf": 0.68}, "v2.4 (-51.6%)"),
         ("Non-Optical\n(Tier 1)", _row("non_optical"), ""),
         ("A10c B=6\n(63.3% T2)", {"opt": 49.00, "lp": 2.13, "dsp": 0.09, "feat": 0.03, "inf": 0.44}, ""),
-        ("A11b Cascade\n(67.4% T2)", {"opt": 52.17, "lp": 2.33, "dsp": 0.10, "feat": 0.03, "inf": 0.74}, ""),
+        ("A11b v2 dwell\n64 Hz (52.5)", {"opt": 49.40, "lp": 2.25, "dsp": 0.10, "feat": 0.03, "inf": 0.68}, ""),
         ("Static T2\n(NSGA-II)", {"opt": 77.40, "lp": 2.47, "dsp": 0.14, "feat": 0.04, "inf": 0.24}, ""),
         ("Full-77\nLightGBM", _row("full_set"), ""),
         ("Causal1DTCN\n(INT8)", {
             "opt": 77.40, "lp": 4.077, "dsp": 0.142, "feat": 0.042, "inf": tcn_inf + 0.24,
         }, ""),
-        ("CNNBiGRU\n(INT8)", {
-            "opt": 77.40, "lp": 4.077, "dsp": 0.142, "feat": 0.042, "inf": 0.097 + 0.24,
-        }, "SRAM FAIL"),
-        ("SleepPPGNet\nBVP+ACC", {
+        ("SleepPPGNet\nCausal Wtd", {
             "opt": 77.40, "lp": 0.108, "dsp": 0.0, "feat": 0.0, "inf": ppg_inf + 0.24,
         }, "Lat>500ms"),
-        ("STFT-UNet\nBVP+ACC", {
+        ("STFT-UNet\nWtd (v2.3)", {
             "opt": 77.40, "lp": 0.108, "dsp": 0.147, "feat": 0.0, "inf": unet_inf + 0.24,
         }, "MCU FAIL"),
     ]
@@ -387,8 +426,9 @@ def _fig2_energy_anatomy(base_out: Path, fig_dir: Path) -> dict[str, Any]:
 def _fig3_stage_routing(base_out: Path, fig_dir: Path) -> dict[str, Any]:
     sr = _safe_load_json(base_out / "cascade" / "stage_conditioned_routing.json")
     bf = _safe_load_json(base_out / "cascade" / "buffer_fill_tax_audit.json")
+    v2_cas = _safe_load_json(base_out / "cascade_v2" / "v2_cascade_summary.json")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.7), gridspec_kw={"width_ratios": [2.3, 1.0]})
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.2, 4.7), gridspec_kw={"width_ratios": [2.0, 1.05, 1.0]})
     stages = ["Wake", "Light", "Deep", "REM"]
     rows = []
     for pol_key, pol_lbl in [("A11b_entropy_cal_sqi", "A11b"), ("A10c_time_of_night_b6", "A10c")]:
@@ -412,34 +452,71 @@ def _fig3_stage_routing(base_out: Path, fig_dir: Path) -> dict[str, Any]:
     # Crisp horizontal divider between A11b (top 4) and A10c (bottom 4)
     ax1.axhline(3.5, color=OI_BLACK, lw=1.2, ls="-", alpha=0.85)
 
-    # Bold % labels inside segments >= 10%
     for yi, a, b, c in zip(y, t0s, t1s, t2s):
         if a >= 10.0:
-            ax1.text(a / 2.0, yi, f"{a:.1f}%", ha="center", va="center", fontsize=7.0, fontweight="bold", color="black")
+            ax1.text(a / 2.0, yi, f"{a:.1f}%", ha="center", va="center", fontsize=6.8, fontweight="bold", color="black")
         if b >= 10.0:
-            ax1.text(a + b / 2.0, yi, f"{b:.1f}%", ha="center", va="center", fontsize=7.2, fontweight="bold", color="black")
+            ax1.text(a + b / 2.0, yi, f"{b:.1f}%", ha="center", va="center", fontsize=7.0, fontweight="bold", color="black")
         if c >= 10.0:
-            ax1.text(a + b + c / 2.0, yi, f"{c:.1f}%", ha="center", va="center", fontsize=7.2, fontweight="bold", color="white")
+            ax1.text(a + b + c / 2.0, yi, f"{c:.1f}%", ha="center", va="center", fontsize=7.0, fontweight="bold", color="white")
 
     ax1.set_yticks(y)
     ax1.set_yticklabels([r[0] for r in rows])
     ax1.set_xlim(0, 100)
     ax1.set_xlabel("Share of Epochs Routed (%)")
-    ax1.set_title("A. Stage-Conditioned Sensor Routing (A11b vs. A10c)", pad=24)
-    ax1.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, frameon=True, fontsize=7.5)
+    ax1.set_title("A. Stage-Conditioned Routing (v1.4)", pad=24)
+    ax1.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, frameon=True, fontsize=7.0)
 
-    # Buffer-fill tax panel from exact nested schema
+    # Panel B: v1.4 vs v2.1.0 Cold-Start Buffer-Fill Reduction
     a11b_buf = float(((bf.get("A11b_entropy_cal_sqi") or {}).get("buffer_fill_epochs_1_to_10") or {}).get("pct_of_tier2", 21.43))
+    a11b_v2_buf = float((v2_cas.get("a11b_v2_dwell_60pct") or {}).get("buffer_fill_pct", 16.55))
     a10c_buf = float(((bf.get("A10c_time_of_night_b6") or {}).get("buffer_fill_epochs_1_to_10") or {}).get("pct_of_tier2", 3.39))
-    ax2.bar(["A11b\n(12.36 wu/nt)", "A10c B=6\n(1.81 wu/nt)"], [a11b_buf, a10c_buf], color=[OI_GREEN, OI_ORANGE], width=0.55, edgecolor="white")
-    for i, v in enumerate([a11b_buf, a10c_buf]):
-        ax2.text(i, v + 0.7, f"{v:.2f}%", ha="center", va="bottom", fontweight="bold", fontsize=8.5)
-    ax2.set_ylim(0, max(a11b_buf, a10c_buf) * 1.25)
+    b_lbls = ["A11b v1.4\n(12.36 wu/nt)", "A11b v2.1\n(8.64 wu/nt)", "A10c B=6\n(1.80 wu/nt)"]
+    b_vals = [a11b_buf, a11b_v2_buf, a10c_buf]
+    b_cols = [OI_SKY, OI_GREEN, OI_ORANGE]
+    ax2.bar(b_lbls, b_vals, color=b_cols, width=0.58, edgecolor="white")
+    for i, v in enumerate(b_vals):
+        ax2.text(i, v + 0.6, f"{v:.2f}%", ha="center", va="bottom", fontweight="bold", fontsize=8.0)
+    ax2.set_ylim(0, max(b_vals) * 1.25)
     ax2.set_ylabel("Cold-Start Buffer-Fill Share of T2 (%)")
-    ax2.set_title("B. Cold-Start Buffer-Fill Tax")
+    ax2.set_title("B. Buffer-Fill Tax Reduction (v1.4 vs. v2.1)")
     ax2.grid(axis="y", alpha=0.25, lw=0.5)
 
-    fig.suptitle("Fig 3. Stage-Conditioned Routing & Cold-Start Buffer-Fill Tax", fontsize=11, fontweight="bold")
+    # Panel C: Inverted-U Dwell Sweep d_min_ppg in {20, 40, 60}
+    dsweep = v2_cas.get("dwell_sweep_60pct", [])
+    if isinstance(dsweep, list) and dsweep:
+        ds_sorted = sorted(dsweep, key=lambda r: float(r.get("d_min_ppg", r.get("D_min", r.get("min_on_epochs", 0)))))
+        d_x = [float(r.get("d_min_ppg", r.get("D_min", r.get("min_on_epochs", 0)))) for r in ds_sorted]
+        d_k4 = [float(r.get("pooled_kappa_4", 0.0)) for r in ds_sorted]
+        assert len(set(d_x)) >= 3 and min(d_x) >= 10, (
+            f"Fig 3C dwell_x collapsed or invalid: {d_x} (expected >=3 distinct values >=10)"
+        )
+        ax3.plot(d_x, d_k4, marker="o", color=OI_BLUE, lw=1.9, markersize=7.5, zorder=3)
+        pt_lbls = {
+            20.0: "20 ep (10m)",
+            40.0: "40 ep (20m)\n[sweet spot]",
+            60.0: "60 ep (30m)",
+        }
+        for xi, yi in zip(d_x, d_k4):
+            sub_lbl = pt_lbls.get(xi, f"{int(xi)} ep")
+            y_nudge = 0.0014 if xi == 60.0 else 0.0010
+            ax3.text(
+                xi, yi + y_nudge, f"{yi:.4f}\n{sub_lbl}",
+                ha="center", va="bottom", fontsize=6.6,
+                fontweight="bold" if xi == 40.0 else "normal",
+            )
+        ax3.set_xlim(10, 70)
+        ax3.set_xticks([20, 40, 60])
+        ax3.set_xticklabels(["20", "40", "60"])
+        ax3.set_ylim(min(d_k4) - 0.004, max(d_k4) + 0.0075)
+        ax3.set_xlabel("Minimum Dwell $D_{\\mathrm{min}}$ (epochs)")
+        ax3.set_ylabel("Pooled $\\kappa_4$ (60% target)")
+        ax3.set_title("C. Inverted-U Dwell Sweep ($D_{\\mathrm{min}}$)")
+        ax3.grid(alpha=0.25, lw=0.5)
+    else:
+        raise AssertionError("Fig 3C missing dwell_sweep_60pct data in v2_cascade_summary.json")
+
+    fig.suptitle("Fig 3. Stage-Conditioned Routing, Cold-Start Tax Reduction & Dwell Sweep (v2.1)", fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     return _save_fig(fig, fig_dir, "fig3_stage_routing_buffer_tax", 3)
 
@@ -623,10 +700,32 @@ def _fig6_equity_forest(base_out: Path, stats_rep: dict[str, Any], fig_dir: Path
 
     ax1.set_yticks(y)
     ax1.set_yticklabels(labels, fontsize=8)
+    ax1.set_ylim(-2.1, len(labels) - 0.25)
     ax1.set_xlabel("Mean Paired $\\Delta\\kappa_4$ (A11b $-$ Static T2, 95% Subject Bootstrap CI)")
     ax1.set_title("A. Subgroup Accuracy Delta Forest Plot (Patient Subgroups)")
-    ax1.legend(loc="lower left", fontsize=7.2, frameon=True)
+    ax1.legend(loc="lower left", fontsize=6.9, frameon=True)
     ax1.grid(axis="x", alpha=0.25, lw=0.5)
+
+    # Annotate formal Sex x Method and OSA x Method interaction p-values in dedicated bottom whitespace
+    it_v14 = (stats_rep.get("subgroup_interaction_tests") or {}).get("A11b_entropy_cal_sqi_minus_static_tier2") or {}
+    it_lbl = "A11b v1.4 $-$ Static T2"
+    if not it_v14:
+        it_v14 = (stats_rep.get("subgroup_interaction_tests") or {}).get("A11b_v2_dwell_minus_static_tier2") or {}
+        it_lbl = "A11b v2 dwell $-$ Static T2"
+    sex_c = ((it_v14.get("sex_x_method") or {}).get("contrast")) or {}
+    osa_c = ((it_v14.get("osa_x_method") or {}).get("contrast")) or {}
+    if sex_c or osa_c:
+        parts_it = []
+        if sex_c and sex_c.get("perm_p_value") is not None:
+            parts_it.append(f"Sex$\\times$Method: $p_{{\\mathrm{{perm}}}}={sex_c['perm_p_value']:.3f}$")
+        if osa_c and osa_c.get("perm_p_value") is not None:
+            parts_it.append(f"OSA$\\times$Method: $p_{{\\mathrm{{perm}}}}={osa_c['perm_p_value']:.3f}$")
+        if parts_it:
+            ax1.text(
+                0.985, 0.03, f"Interaction ({it_lbl}):\n" + "  |  ".join(parts_it),
+                transform=ax1.transAxes, ha="right", va="bottom", fontsize=6.5,
+                bbox=dict(boxstyle="round,pad=0.26", facecolor="#F8F9FA", edgecolor=OI_GREY, alpha=0.95, lw=0.6),
+            )
 
     # Panel B: Grouped bars (mean ± SEM) PPG Duty Cycle % across the 4 exact ordered AHI bins
     ahi_raw = ["normal_lt5", "mild_5_15", "moderate_15_30", "severe_ge30"]
@@ -718,7 +817,8 @@ def _fig7_bland_altman(base_out: Path, stats_rep: dict[str, Any], fig_dir: Path)
         ax.legend(loc="upper right", fontsize=6.6, frameon=True)
         ax.grid(alpha=0.25, lw=0.5)
 
-    fig.suptitle(f"Fig 7. Bland–Altman Clinical Agreement (DREAMT N=100; MESA: {stats_rep.get('mesa_status')})", fontsize=11, fontweight="bold")
+    mesa_lbl = str(stats_rep.get("mesa_status", "PENDING")).replace(" MESA)", ")").replace("MESA (MESA", "MESA")
+    fig.suptitle(f"Fig 7. Bland–Altman Clinical Agreement (DREAMT N=100; MESA: {mesa_lbl})", fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     return _save_fig(fig, fig_dir, "fig7_bland_altman", 7)
 
@@ -731,14 +831,18 @@ def _fig8_stats_robustness(
 ) -> dict[str, Any]:
     fig, axes = plt.subplots(1, 3, figsize=(12.8, 4.4), gridspec_kw={"width_ratios": [1.35, 1.15, 1.1]})
 
-    # Panel A: Clean names + Demšar-style CD clique bars
+    # Panel A: Clean names + Demšar-style CD clique bars (includes v2.1 A11b_v2_dwell & v2.3 DL)
     pretty = {
         "static_tier2": "Static T2 (NSGA-II)",
         "STFT_UNet_BVP_ACC": "STFT-UNet (MCU FAIL)",
+        "STFT_UNet_Weighted": "STFT-UNet Wtd (v2.3)",
         "Full77_lgbm_cal_hmm_fwd": "Full-77 HMM",
-        "A11b_entropy_cal_sqi": "A11b Cascade",
+        "A11b_v2_dwell": "A11b v2 dwell (52.5 mJ)",
+        "A11b_entropy_cal_sqi": "A11b v1.4 Cascade",
         "CNNBiGRU": "CNNBiGRU (SRAM FAIL)",
         "A10c_time_of_night_b6": "A10c B=6",
+        "SleepPPGNet_NonCausal_BVP_ACC": "SleepPPGNet NonCausal",
+        "SleepPPGNet_Causal_Weighted": "SleepPPGNet Wtd (v2.3)",
         "SleepPPGNet_Causal_BVP_ACC": "SleepPPGNet BVP+ACC",
         "static_tier0": "Static T0 (ACC)",
         "static_tier1": "Static T1 (Non-Opt)",
@@ -763,7 +867,7 @@ def _fig8_stats_robustness(
         axes[0].plot([1.0, 1.0], [len(labels) - 0.30, len(labels)], color=OI_BLACK, lw=1.4)
         axes[0].plot([1.0 + cd, 1.0 + cd], [len(labels) - 0.30, len(labels)], color=OI_BLACK, lw=1.4)
         axes[0].text(1.0 + cd / 2.0, len(labels) + 0.05, f"CD = {cd:.2f}", ha="center", va="bottom", fontsize=7.0, fontweight="bold")
-        for anchor, x_off, col, c_lbl in [("static_tier2", 0.20, OI_BLUE, "T2"), ("A11b_entropy_cal_sqi", 0.68, OI_GREEN, "A11b")]:
+        for anchor, x_off, col, c_lbl in [("static_tier2", 0.28, OI_BLUE, "T2"), ("A11b_entropy_cal_sqi", 1.15, OI_GREEN, "A11b")]:
             if anchor in ranks:
                 ar = float(ranks[anchor])
                 mem = [i for i, (_, rv) in enumerate(items) if abs(float(rv) - ar) <= cd]
@@ -772,79 +876,82 @@ def _fig8_stats_robustness(
                     y_lo = len(labels) - 1 - max(mem)
                     xp = max(vals) + x_off
                     axes[0].plot([xp, xp], [y_lo, y_hi], color=col, lw=2.5, solid_capstyle="round")
-                    axes[0].text(xp, y_hi + 0.14, c_lbl, ha="center", va="bottom", fontsize=6.0, color=col, fontweight="bold")
-        axes[0].set_xlim(0, max(vals) + 1.15)
-        axes[0].set_ylim(-0.6, len(labels) + 0.55)
+                    axes[0].text(xp, y_hi + 0.18, c_lbl, ha="center", va="bottom", fontsize=6.0, color=col, fontweight="bold")
+        axes[0].set_xlim(0, max(vals) + 1.85)
+        axes[0].set_ylim(-0.6, len(labels) + 0.70)
         axes[0].set_yticks(y)
         axes[0].set_yticklabels(labels, fontsize=7.0)
         axes[0].set_xlabel("Mean Friedman Rank (1 = best)")
         axes[0].set_title(f"A. Friedman Ranks & CD Cliques\n($p = {fr.get('p_value', 0):.2e}$)")
 
-    # Panel B: Robustness CVaR-10% from exact robustness_audit.json schema
+    # Panel B: Robustness CVaR-10% (A11b v2 dwell plotted ONLY on verified 20% PPG & 20% Motion+Drift keys!)
     rob = _safe_load_json(base_out / "cascade" / "robustness_audit.json").get("scenarios", {})
+    v2_cas_b = _safe_load_json(base_out / "cascade_v2" / "v2_cascade_summary.json").get("a11b_v2_dwell_60pct", {})
     sc_specs = [
         ("ppg_dropout_10pct", "PPG\n10%"),
         ("ppg_dropout_20pct", "PPG\n20%"),
         ("motion_burst_and_drift_10pct", "Motion\n10%"),
-        ("motion_burst_and_drift_20pct", "Motion\n20%"),
+        ("motion_burst_and_drift_20pct", "Motion+Drift\n20%"),
     ]
     x = np.arange(len(sc_specs))
-    w = 0.26
+    w = 0.21
     for i, (pol, lbl, col) in enumerate([
         ("static_tier2", "Static T2", OI_BLUE),
         ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE),
-        ("A11b_entropy_cal_sqi", "A11b", OI_GREEN),
+        ("A11b_entropy_cal_sqi", "A11b v1.4", OI_SKY),
     ]):
         ys = [float(((rob.get(sc) or {}).get(pol) or {}).get("k4_drop_cvar10", 0.0)) for sc, _ in sc_specs]
-        axes[1].bar(x + (i - 1) * w, ys, width=w, color=col, edgecolor="white", label=lbl)
+        axes[1].bar(x + (i - 1.5) * w, ys, width=w, color=col, edgecolor="white", label=lbl)
+    if v2_cas_b:
+        v2_pts = []
+        if "cvar10_ppg_drop_20" in v2_cas_b:
+            v2_pts.append((1, float(v2_cas_b["cvar10_ppg_drop_20"])))
+        if "cvar10_motion_drift_20" in v2_cas_b:
+            v2_pts.append((3, float(v2_cas_b["cvar10_motion_drift_20"])))
+        assert v2_pts, "Fig 8B missing v2.1 CVaR-10% keys in a11b_v2_dwell_60pct"
+        axes[1].bar(
+            [xi + 1.5 * w for xi, _ in v2_pts],
+            [yi for _, yi in v2_pts],
+            width=w, color=OI_GREEN, edgecolor="white", label="A11b v2 dwell (20% only)",
+        )
     axes[1].axhline(0.0, color="k", lw=0.8)
+    axes[1].set_ylim(-0.130, 0.004)
     axes[1].set_xticks(x)
-    axes[1].set_xticklabels([lbl for _, lbl in sc_specs], fontsize=7.8)
+    axes[1].set_xticklabels([lbl for _, lbl in sc_specs], fontsize=7.4)
     axes[1].set_ylabel("CVaR-10% $\\Delta\\kappa_4$ Drop")
-    axes[1].set_title("B. Multi-Modal Dropout CVaR-10%")
-    axes[1].legend(loc="lower left", fontsize=6.8, frameon=True)
+    axes[1].set_title("B. Multi-Modal Dropout CVaR-10%\n(Honest v2.1 Dwell Trade-Off)")
+    axes[1].legend(loc="lower left", fontsize=5.8, frameon=True)
     axes[1].grid(axis="y", alpha=0.25, lw=0.5)
 
-    # Panel C: Full Pareto-front modality frequency split by Non-Optical (f3<=0.06) vs Optical (f3>0.06)
-    fn = all_feature_names(include_time=True)
-    sm = get_feature_spec_map()
-    fmods = [set(feature_sensors(sm[f])) for f in fn]
-    mods = ["ACC", "PPG", "EDA", "TEMP"]
-    xm = np.arange(len(mods))
-    groups = []
-    for mth, col_no, col_opt in [("nsga2", OI_SKY, OI_BLUE), ("moead", "#E5B3D0", OI_PURPLE)]:
-        arc_p = base_data / "search" / f"mofs_archive_{mth}.parquet"
-        if not arc_p.is_file():
-            continue
-        arc = pd.read_parquet(arc_p)
-        for tag, sub, col in [
-            (f"{mth.upper()} Non-Opt", arc[arc["f3"] <= 0.06], col_no),
-            (f"{mth.upper()} Optical", arc[arc["f3"] > 0.06], col_opt),
-        ]:
-            cnts = {mod: 0 for mod in mods}
-            for bits in sub["mask_bits"]:
-                ms: set[str] = set()
-                for idx_b, ch in enumerate(str(bits)):
-                    if ch == "1":
-                        ms |= fmods[idx_b]
-                for mod in mods:
-                    if mod in ms:
-                        cnts[mod] += 1
-            groups.append((tag, [100.0 * cnts[m] / max(1, len(sub)) for m in mods], col))
+    # Panel C: v2.2 Equal-Budget MOFS Hypervolume Comparison (CAFS-inspired & Random 25,920)
+    ind_p = base_out / "search_v2" / "mofs_v2_indicators.csv"
+    if ind_p.is_file():
+        ind_df = pd.read_csv(ind_p)
+        keep_m = ["moead", "nsga2", "random_eq25920", "greedy_dag_alpha", "cafs_greedy", "mi_topk", "mrmr"]
+        sub_m = ind_df[ind_df["method"].isin(keep_m)].copy()
+        sub_m["order"] = sub_m["method"].apply(lambda s: keep_m.index(s))
+        sub_m = sub_m.sort_values("order")
+        short_lbl = {
+            "moead": "MOEA/D", "nsga2": "NSGA-II", "random_eq25920": "Rand-25.9k",
+            "greedy_dag_alpha": "Greedy-DAG", "cafs_greedy": "CAFS", "mi_topk": "MI", "mrmr": "mRMR",
+        }
+        ym = np.arange(len(sub_m))[::-1]
+        cols_m = [
+            OI_BLUE if m in ("moead", "nsga2") else (OI_ORANGE if m == "random_eq25920" else OI_GREY)
+            for m in sub_m["method"]
+        ]
+        axes[2].barh(ym, sub_m["hv_mean"], xerr=sub_m["hv_std"], color=cols_m, height=0.65, edgecolor="white", capsize=2.5)
+        axes[2].set_yticks(ym)
+        axes[2].set_yticklabels([short_lbl.get(m, m) for m in sub_m["method"]], fontsize=7.5)
+        axes[2].set_xlabel("Unified 3D HV Mean $\\pm$ SD (ref=[1,1.5,1.05])")
+        axes[2].set_title("C. v2.2 Equal-Budget MOFS & CAFS")
+        axes[2].grid(axis="x", alpha=0.25, lw=0.5)
+    else:
+        axes[2].text(0.5, 0.5, "No mofs_v2_indicators.csv", ha="center", va="center", transform=axes[2].transAxes)
+        axes[2].set_title("C. v2.2 MOFS Comparison")
 
-    gw = 0.19
-    for gi, (tag, ys, col) in enumerate(groups):
-        offset = (gi - (len(groups) - 1) / 2.0) * gw
-        axes[2].bar(xm + offset, ys, width=gw, color=col, edgecolor="white", label=tag)
-    axes[2].set_xticks(xm)
-    axes[2].set_xticklabels(mods)
-    axes[2].set_ylim(0, 112)
-    axes[2].set_ylabel("Pareto Archive Presence (%)")
-    axes[2].set_title("C. Modality Freq.: Non-Opt vs. Optical")
-    axes[2].legend(loc="upper right", fontsize=6.2, frameon=True)
-    axes[2].grid(axis="y", alpha=0.25, lw=0.5)
-
-    fig.suptitle(f"Fig 8. Statistics, Robustness & Pareto Modality Stability (MESA: {stats_rep.get('mesa_status')})", fontsize=11, fontweight="bold")
+    mesa_lbl = str(stats_rep.get("mesa_status", "PENDING")).replace(" MESA)", ")")
+    fig.suptitle(f"Fig 8. Statistics, Robustness & v2.2 MOFS (MESA: {mesa_lbl})", fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     return _save_fig(fig, fig_dir, "fig8_stats_robustness", 8)
 

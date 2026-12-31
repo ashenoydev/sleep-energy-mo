@@ -1,9 +1,19 @@
-# SAQC-2027 to Journal Delta (>70% New Technical Scope)
+# SAQC-2027 to Journal Delta (`SleepEnergyMO v2.5 / v3.2`)
 
-1. **Shared-Cost Energy DAG (Phase 3A)**: Replaced additive per-feature energy scoring with a 13-node shared-DSP dependency DAG (`Kendall-tau = 0.76853`, `28/45` dominated).
-2. **Multi-Objective Feature Selection with Night-Level Error (Phase 3B)**: Full `5x3` outer-fold NSGA-II and MOEA/D optimization across classification (`f1`), composite night-endpoint MAE (`f2`), and DAG energy (`f3`), plus stability & ablation pack.
-3. **Causal Dynamic Sensor Cascade & Cold-Start Tax Audit (Phases 4A–4B)**: Calibrated entropy+SQI gating (`A11b`) vs. scheduled block gating (`A10c`), Prop-2 subject-clustered audit, buffer-fill tax (`21.43%` vs. `3.39%`), and multi-modal dropout CVaR-10%.
-4. **Compiled ARM Cortex-M4F SoA INT16 Deployment (Phase 4B)**: Real `arm-none-eabi-gcc` progression `4.37 MB -> 815 KB -> 532.7 KB` (`0 B` static SRAM, `100%` match, `dK=0.0`).
-5. **Local & DGX A100 Deep Learning Baselines (Phases 5A–5B)**: Feature-sequence (`Causal1DTCN`, `CNNBiGRU`) and raw-signal SOTA (`SleepPPGNet_Causal_BVP/BVP_ACC`, `STFT_UNet_BVP_ACC`) benchmarked on identical `80,189` epochs.
-6. **Subject-Level Statistical Engine & Publication Suite (`v1.0.0` / legacy Phase 6)**: Pre-registered NI/TOST tests, Holm-Bonferroni Wilcoxon, Friedman-Nemenyi CD, equity/OSA-adaptive battery audit, 8 figures + 8 LaTeX tables.
-7. **Planned External Validation (`v2.0.0`)**: Locked MESA cross-cohort evaluation (`PENDING`).
+> **Target Framing:** *"Energy-Aware Causal Sensor Scheduling and Shared-Cost Feature Selection for Wearable Sleep Staging"* (IEEE JBHI / IEEE TBME / ACM CHIL / ACM IMWUT).
+
+## Paper-to-Paper Difference Matrix
+
+| Dimension | SAQC-2027 (Prior Workshop/Conference Scope) | `SleepEnergyMO v2.5` (DREAMT Freeze) / `v3.2` (MESA Target) |
+|---|---|---|
+| **Dataset & Alignment** | Basic epoch alignment on discovery cohort | DREAMT v2.2.0 (`100` subj, `80,189` epochs, phase-offset alignment reducing `mixed 12,816→233`, `S027/S048/S077` discontinuity flags + `N=97` sensitivity); MESA `1,835`-row overlap audit planned in `v3.1` |
+| **Energy DAG** | Additive per-feature / modality energy heuristics | 13-node **shared-cost DSP dependency DAG** (`+73.0 mJ/ep` optical activation cliff; additive vs. DAG Kendall-$\tau = 0.76853$, `28/45` dominated); formal mixed-integer DAG theory & Propositions 1–2 |
+| **Optimization (MOFS)** | Single-objective or unaligned feature budgets | Tri-objective (`f1` stage error, `f2` composite night-endpoint MAE, `f3` DAG energy) **equal-budget `25,920`** NSGA-II / MOEA/D / `random_eq25920` + CAFS-inspired & classical (`Greedy-DAG`, `mRMR`, `MI`, `L1`, `RFE`) under unified `[1.0, 1.5, 1.05]` HV, `IGD+`, $\epsilon^+$, and C-metric |
+| **Cascade & Cold-Start** | Static or heuristic sensor switching | Strictly causal `0 s` forward-only HMM cascade, **2-tier vs. 3-tier ablation** (`SIMPLIFY_2TIER`, Wilcoxon `p=0.036244`), `blend_t0_short_ppg` + dwell lock (`D_min=40, off=10`) cutting buffer-fill `21.43%→16.55%` and wake-ups `12.36→8.64 wu/nt`, full `10%–90%` matched-energy duty curves |
+| **DL Benchmarks** | Limited tabular / small DL baselines | Local RTX 4070S (`Causal1DTCN`, `CNNBiGRU`) + DGX A100 raw-signal SOTA (`SleepPPGNet` causal/weighted/non-causal, `STFT-UNet` CE/weighted) on identical `80,189` epochs with unified `3c/4c` parity, causal gap (`+0.01607`), and weighted ECE (`0.1137`) audits |
+| **Embedded C / Hardware** | Analytical FLOPs / parameter counts only | Compiled ARM Cortex-M4F `soa_int16` 2-tier C99 export (`355,876 B` Flash `[-33.2%]`, **complete `31,574 B` runtime SRAM** incl. stack/rings/scratch/HMM, `14.96/9.98 ms` worst-case latency), causal `64/32/25 Hz` PPG rate sweep (`25.63 mJ/ep`, `81.2/76.7/72.7` watch & `27.1/25.6/24.2` ring nights), compile-clean `nrf52840_bench` + `import_ppk2.py` (`PPK2 PENDING`) |
+| **Statistics & Clinical** | Pooled accuracy point estimates | Subject-level (`N=100`, `5,000`-rep bootstrap) suite: a priori `-0.02` NI margin, Friedman-Nemenyi CD, Holm-Bonferroni Wilcoxon, unified `3c/4c` parity, apples-to-apples pooled/subject per-stage optical breakdown, probabilistic sleep-architecture trend estimator vs. fold-isolated training-mean baseline, formal `Sex×Method` & `OSA×Method` interaction tests, subgroup ECE |
+| **External Validation** | Single-cohort discovery only | Locked zero-shot external validation (`Protocol 1`) and internal replication (`Protocol 2`) on NSRR MESA (`PENDING` `v3.1/v3.2`, held strictly untouched until `v2.5.0` freeze) |
+
+## Summary of Major Additions Beyond SAQC-2027
+Over 70% of the methodology, theory, embedded deployment, deep-learning benchmarking, and statistical rigor in `SleepEnergyMO v2.5/v3.2` is new relative to SAQC-2027.
