@@ -1,4 +1,4 @@
-# Hardware Evaluation
+# Hardware Evaluation (`v1.0.0`)
 
 > **Status:** Pure-C Cortex-M4F compilation footprint is **measured** (`arm-none-eabi-gcc -Os -mcpu=cortex-m4`). Bench rail current measurements (Nordic PPK2) and on-device `DWT->CYCCNT` cycle counts are **`PENDING`**.
 

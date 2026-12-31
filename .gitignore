@@ -6,12 +6,14 @@ __pycache__/
 *.pt
 *.pth
 *.edf
+*.xml
 *.csv
 *.npz
 *.elf
 *.o
 .stignore
 .stfolder
+.pytest_cache/
 results/
 logs/
 dgx_results/

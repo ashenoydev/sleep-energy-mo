@@ -1,9 +1,9 @@
-# TRIPOD+AI Checklist (DREAMT Phase 6 Status)
+# TRIPOD+AI Checklist (`v1.0.0` DREAMT Status)
 
 | Item | Topic | Status | Evidence / Location |
 |---|---|---|---|
 | 1 | Title / Study Design | Done | Retrospective diagnostic/prognostic staging & energy-gated cascade |
-| 2 | Source Data | Done | DREAMT v2.2.0 (`100` subj, `80,189` phase-aligned epochs); MESA `PENDING (Phases 7-8)` |
+| 2 | Source Data | Done | DREAMT v2.2.0 (`100` subj, `80,189` phase-aligned epochs); MESA `PENDING` (`v2.0.0`) |
 | 3 | Participants / Eligibility | Done | `OUTPUT_DIR/audit/dreamt_subject_inventory.csv`; `N=97` sensitivity (`S027/S048/S077`) |
 | 4 | Outcome Definition | Done | 4-class primary (`Wake/Light/Deep/REM`), 3-class & 5-class secondary |
 | 5 | Predictors & Causality | Done | `77` causal features (`0 s` lookahead) + `A12` non-causal reference |

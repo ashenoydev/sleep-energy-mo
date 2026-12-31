@@ -1,39 +1,6 @@
-# SleepEnergyMO — Phase State
+# SleepEnergyMO — Phase State (Redirect Stub)
 
-## Last Completed Phase
-- **Phase 6 (`report`: Stats Engine, 8 Figures, 8 LaTeX Tables, Docs)** — COMPLETE (2026-12-31, pending commit)
-- Prior: **Phase 5B (`NVIDIA A100-SXM4-40GB`)** | **Phase 5A (`dl_local`)** | **Phase 4B (`c_export`)** | **Phase 4A (`cascade`)** | **Phase 3B (`optimize`)** | **Phase 3A (`energy`)** | **Phase 2 (`features`)** | **Phase 1 (`6b0000a3...`)**
+> **Deprecated filename — kept for backwards compatibility only.**
 
-## Verified Phase 1–5B Anchor
-- **Cohort / Env**: `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj / `80,189` ep / `77` causal feat (`mixed_epochs 12,816->233`; offset discontinuity `S027, S048, S077`).
-- **Phase 2 Full-77**: PE κ₄=`0.3181` (TST=`46.34m`, ECE=`0.0462`), HMM(0s, `81.90 mJ/ep`) κ₄=`0.3187`, MF1=`0.4426`, TST=`45.07m`.
-- **Phase 3A/3B**: Additive vs DAG τ=`0.76853` (`28/45` dom.); ±50% MC flip `0.58%` (nsga2)/`2.01%` (moead); `random`=`8,239` 1-seed vs `25,920` 3-seed evals.
-- **Phase 4A/4B Cascade** (`15/15` `temp_scaling`, `E_warmup=38.70 mJ`, `soa_int16=532,736 B` Fl / `0 B` static SRAM, nRF52840 `67.7%` PASS, Apollo4 `25.4%` PASS, `dK=0.0`; PPK2=`PENDING`):
-  - `static_tier0` (`0.37 mJ/ep`): HMM κ₄=`0.2787` | `static_tier1` (`2.05 mJ/ep`): HMM κ₄=`0.2758` | `static_tier2` (`80.29 mJ/ep`): HMM κ₄=`0.3376`, MF1=`0.4492`.
-  - `A10c_time_of_night_b6` (`51.69 mJ/ep`, `36.9%` sav, `63.3%` T2, `1.81` wu/nt, `3.39%` buf): HMM κ₄=`0.3189` | `A11b_entropy_cal_sqi` (`55.37 mJ/ep`, `32.4%` sav, `67.4%` T2, `12.36` wu/nt, `21.43%` buf): HMM κ₄=`0.3157`.
-  - CVaR-10%: 20% PPG drop `T2=-0.0412`, `A10c=-0.0257`, `A11b=-0.0233` | 20% motion+drift `T2=-0.0423`, `A10c=-0.0338`, `A11b=-0.0575`.
-- **Phase 5A Local DL (`RTX 4070 SUPER`, `177.2 MB`, `141.4s`)**:
-  - `Causal1DTCN` (0s, `82.01 mJ/ep`): pooled κ₄=`0.2715`, subj=`0.2537±0.1455`, MF1=`0.3905`, TST=`55.73m`, ECE=`0.0449`.
-  - `CNNBiGRU` (night, `82.00 mJ/ep`, nRF SRAM FAIL `140.1%`): pooled κ₄=`0.3106`, subj=`0.2911±0.1661`, MF1=`0.4217`, TST=`55.08m`, ECE=`0.0378`.
-- **Phase 5B DGX SOTA (`NVIDIA A100-SXM4-40GB`, `29,871 MB`, `52m10s`, `bf16`)**:
-  - `SleepPPGNet_Causal_BVP` (0s, `94.29 mJ/ep`, `1,682 ms` >500ms): pooled κ₄=`0.2704`, subj=`0.2433±0.1546`, MF1=`0.3277`, ECE=`0.0314`.
-  - `SleepPPGNet_Causal_BVP_ACC` (0s, `94.70 mJ/ep`, `1,712 ms` >500ms): pooled κ₄=`0.3100`, subj=`0.2722±0.1563`, MF1=`0.3427`, TST=`45.14m`, ECE=`0.0256`.
-  - `STFT_UNet_BVP_ACC` (night, `82.34 mJ/ep`, nRF FAIL `118.7/1484%`, Apollo4 FAIL `375%`): pooled κ₄=`0.3241`, subj=`0.3117±0.1517`, MF1=`0.3458`, ECE=`0.0161`.
-
-## Verified Phase 6 Statistical Engine (`OUTPUT_DIR/stats/`, `n_boot=5,000`, `5.38s`)
-- **Primary NI (`δ=-0.02` subj κ₄) & TST TOST (`±5.0m`)**:
-  - `A11b` vs `Full-77` (`32.4%` sav): med Δκ₄=`-0.00342` CI`[-0.02158,+0.01545]`, `p_NI=0.0236` (FAIL: lower CI<-0.02) | TST `-2.0m`, `p_TOST=0.0296` (PASS).
-  - `A11b` vs `static_tier2`: med Δκ₄=`-0.01856` CI`[-0.03143,-0.00613]`, `p_NI=0.5192` (FAIL) | TST `-0.75m`, `p_TOST=0.0035` (PASS).
-  - `A10c` vs `Full-77` (`36.9%` sav): med Δκ₄=`-0.02340`, `p_NI=0.3127` (FAIL) | TST `-0.5m`, `p_TOST=0.0076` (PASS).
-  - `A10c` vs `static_tier2`: med Δκ₄=`-0.02346`, `p_NI=0.8520` (FAIL) | TST `+0.25m`, `p_TOST=6.45e-7` (PASS).
-- **H2H `A11b` vs `A10c` (subj `N=100`)**: κ₄ med=`+0.01707` (mean `+0.00879`, CI`[-0.00249,+0.01953]`, `p=0.1458`, `r_rb=+0.168`); MF1 `p=0.2114`; TST `p=0.2829`.
-- **Paired `N=100` Holm-Wilcoxon vs DGX DL**:
-  - `static_tier2` vs `SleepPPGNet_BVP_ACC`: med=`+0.0317`, `p_holm=0.0105`, `r_rb=+0.347` (**sig win**); vs `STFT_UNet`: med=`+0.0045`, `p_holm=0.9863`.
-  - `A11b` vs `SleepPPGNet_BVP_ACC`: med=`+0.0060`, `p_holm=0.4334`; vs `STFT_UNet`: med=`-0.0176`, `p_holm=0.2363`.
-  - `A10c` vs `SleepPPGNet_BVP_ACC`: med=`+0.0081`, `p_holm=0.6993`; vs `STFT_UNet`: med=`-0.0348`, `p_holm=0.0591`.
-- **Friedman Omnibus**: κ₄ χ²=`93.20` (`p=1.24e-15`, CD=`1.5098`), MF1 `p=9.51e-32`, TST `p=1.43e-5`, SE `p=1.49e-5`.
-- **Prop-2 Audit**: prior unclustered (`n=400`) `r=+0.1188` (`p=0.0174`, CI`[+0.0201,+0.2122]`); paired `N=100` `A11d` vs `A11b`=`None` (per-subj CSV lacked `a11d` column).
-- **Sensitivity `N=97` vs `N=100`**: Δκ₄=`+0.00025` (Full-77), `+0.00083` (A11b), `+0.00085` (T2), `+0.00175` (A10c), `+0.00303` (SleepPPGNet), `+0.00454` (STFT-UNet).
-- **OSA AHI vs `A11b` PPG Duty**: Spearman `r=-0.2260`, `p=0.0238` (Kruskal across bins `p=0.3585`).
-- **Optimizer Stability (`raw / mod / DSP` Jaccard | per-seed HV)**: `nsga2`=`0.225 / 0.876 / 0.696 | 0.3127`; `moead`=`0.270 / 1.000 / 0.830 | 0.3138`; `random`(1-seed)=`— / 0.683 / 0.599 | 0.3059`.
-- **Deliverables & Status**: `8/8` figs (`16` PNG+PDF, `2.2 MB`) + `8/8` `.tex` tables (`32 KB`, `journal` track ready) in `OUTPUT_DIR/{figures,tables}/`; MESA=`PENDING (Phases 7-8)`; `TODO` bibliographic cells remain in `docs/related_work.md` & Table 5 (`DREAMT`, `SleepPPG-Net`, `STFT-UNet`, `Static MOFS`).
+This project has migrated from flat linear "Phase 0..6" numbering to a **Versioned Milestone Architecture** (`v1.0.0`, `v1.x`, `v2.0.0`, `v2.x`).
+Read [`docs/PROJECT_STATE.md`](PROJECT_STATE.md), [`docs/ROADMAP.md`](ROADMAP.md), and [`CHANGELOG.md`](../CHANGELOG.md) as the single source of truth.

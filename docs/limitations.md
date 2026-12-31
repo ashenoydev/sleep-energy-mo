@@ -1,6 +1,6 @@
 # Limitations
 
-1. **Single Apnea-Clinic Discovery Cohort (DREAMT v2.2.0)**: `N=100` subjects (`80,189` valid epochs) from an apnea-clinic population; external validation on MESA is **`PENDING (Phases 7-8)`**.
+1. **Single Apnea-Clinic Discovery Cohort (DREAMT v2.2.0)**: `N=100` subjects (`80,189` valid epochs) from an apnea-clinic population; external validation on MESA is **`PENDING` (`v2.0.0`)**.
 2. **Phase-1 Upstream Alignment Discontinuities**: Phase-1 alignment reduced `mixed_epochs` from `12,816 -> 233`, with 3 subjects (`S027`, `S048`, `S077`) showing upstream offset discontinuities. Phase 6 includes an `N=97` vs. `N=100` sensitivity check.
 3. **Analytical Energy Model & Platform Floors**: All energy and battery-life numbers carry the stamp `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER`. Datasheet constants are `ASSUMPTION` until cross-checked against vendor PDFs; Nordic PPK2 traces are `PENDING`. Platform overhead floors (`+0 / +50 / +100 uW`) model unmeasured BLE/PMIC/RTC quiescent loads.
 4. **Phase 3B Optimizer Disclosures**: `random` baseline used `8,239` 1-seed evaluations vs. `25,920` 3-seed evaluations for NSGA-II and MOEA/D. Table 4 reports both per-seed HV and 3-seed cumulative HV alongside raw feature (`0.225`/`0.270`), modality-level, and DSP-node-level Jaccard stability. Additive vs. DAG energy ranking disagreed significantly (Kendall-$\tau = 0.76853$, `28/45` dominated).
