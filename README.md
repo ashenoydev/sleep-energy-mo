@@ -33,7 +33,21 @@ Historical linear build tags (`phase0`–`phase6`) are preserved verbatim as mil
 
 *All energy values are **analytical subsystem estimates** (`ASSUMPTION` IC constants; Nordic PPK2 benchtop traces `PENDING`). Memory Fit (Flash/SRAM) is explicitly separated from the `≤ 500 ms` streaming latency budget.*
 
-### Table A — `v1.0.0` Core Comparison
+### Table 1 — `v2.1.0` Matched-Energy Dynamic Scheduling (~50–55 mJ/ep, 60% Target, 2-Tier + `blend_t0_short_ppg`)
+
+| Policy (`60%` target, `2-tier` `ACC → PPG`) | Pooled κ₄ | Subj κ₄ | MF1 | TST MAE (min) | Energy (mJ/ep) | Buf-Fill | Wake-ups/nt | 20% Motion+Drift CVaR-10% |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`A11b_v2_dwell`** (`D_min=40, off=10`) **[Best]** | **`0.3239`** | **`0.3016`** | **`0.4323`** | `45.1` | `52.46` (`-36.0%` vs Full-77) | `16.55%` | `8.64` | `-0.1078` |
+| `A10c_time_of_night_b6` (`tr∩te=0`) | `0.3233` | `0.3013` | `0.4281` | **`43.9`** | `53.71` | **`3.37%`** | **`1.80`** | `-0.0518` |
+| `A11e_v2_transition` (α=`0.35`) | `0.3222` | `0.2999` | `0.4240` | `45.2` | `53.18` | `19.72%` | `10.47` | `-0.1021` |
+| `A11c_v2_voi_warmup` (`D_min=40`) | `0.3116` | `0.2888` | `0.4141` | `46.3` | **`49.58`** | `16.77%` | `8.28` | `-0.1060` |
+| `periodic_B60` (30-min macro) | `0.3063` | `0.2839` | `0.4137` | `44.8` | `49.87` | `17.34%` | `8.56` | `-0.0524` |
+| `periodic_B12` (6-min micro) | `0.2901` | `0.2667` | `0.3875` | `45.9` | `50.47` | `83.43%` | `40.57` | `-0.0293` |
+| `random_bernoulli` (5-seed) | `0.2863` | `0.2639` | `0.3841` | `46.8` | `57.57` | `99.43%` | `193.2` | **`-0.0146`** |
+
+*`v2.1.0` ablations (`OUTPUT_DIR/cascade_v2/`): **`SIMPLIFY_2TIER`** (`3T − 2T` med `-0.00549`, Wilcoxon **`p = 0.036244`**); ultradian dwell sweep (`D_min=20`: `0.3204` < **`D_min=40`: `0.3239`** > `D_min=60`: `0.3161`); gain vs. `v1.0.0 A11b` (`+0.0082` κ₄, `-2.91 mJ/ep`, `-30.1%` wake-ups, `-4.88 pp` buffer-fill); `masked_t2_lgbm` logged as honest negative result (`0.3042`).*
+
+### Table 2 — `v1.0.0` Static Tiers, Classical Full-77 & Deep Learning Benchmarks
 
 | Method | Energy (mJ/ep) | Pooled κ₄ | Subj κ₄ | MF1 | TST MAE (min) | Buf-Fill | Delay | MCU Status (nRF52840 / Apollo4) |
 |---|---:|---:|---:|---:|---:|---:|---|---|
@@ -41,27 +55,15 @@ Historical linear build tags (`phase0`–`phase6`) are preserved verbatim as mil
 | Static Tier 1 (`ACC+EDA+TEMP`) | `2.05` | `0.2758` | `0.2584` | `0.3613` | `47.6` | — | `0 s` | `PASS` / `PASS` |
 | Full-77 LightGBM + Causal HMM | `81.90` | `0.3187` | `0.2985` | `0.4426` | `45.1` | — | `0 s` | `PASS` / `PASS` |
 | Static Tier 2 (NSGA-II Optical) | `80.29` | **`0.3376`** | **`0.3136`** | **`0.4492`** | `45.6` | — | `0 s` | **`PASS` (`532.7 KB` INT16) / `PASS`** |
-| `A10c B=6` (Clock Schedule) | **`51.69`** (`-36.9%`) | `0.3189` | `0.2834`* | `0.4402` | `46.3` | `3.38%` | `0 s` | **`PASS` / `PASS`** |
-| `A11b` (`v1.0.0` 3-Tier Cascade) | `55.37` (`-32.4%`) | `0.3157` | `0.2922` | `0.4299` | **`44.4`** | `21.43%` | `0 s` | **`PASS` / `PASS`** |
+| `A10c B=6` (`v1.0.0` Clock Schedule) | **`51.69`** (`-36.9%`) | `0.3189` | `0.2834`* | `0.4402` | `46.3` | `3.38%` | `0 s` | **`PASS` / `PASS`** |
+| `A11b` (`v1.0.0` 3-Tier ref) | `55.37` (`-32.4%`) | `0.3157` | `0.2922` | `0.4299` | **`44.4`** | `21.43%` | `0 s` | **`PASS` / `PASS`** |
 | `Causal1DTCN` (Local Feature DL) | `82.01` | `0.2715` | `0.2537` | `0.3905` | `55.7` | — | `0 s` | `PASS` / `PASS` |
 | `CNNBiGRU` (Local Feature DL) | `82.00` | `0.3106` | `0.2911` | `0.4217` | `55.1` | — | Whole-Night | nRF SRAM `FAIL (140.1%)` |
 | `SleepPPGNet` Causal BVP (DGX) | `94.29` | `0.2704` | `0.2433` | `0.3277` | `55.6` | — | `0 s` | nRF Flash `98.3%` / Lat `1,682 ms FAIL` |
 | `SleepPPGNet` Causal BVP+ACC (DGX) | `94.70` | `0.3100` | `0.2722` | `0.3427` | `45.1` | — | `0 s` | nRF Flash `98.3%` / Lat `1,712 ms FAIL` |
 | `STFT-UNet` BVP+ACC (DGX) | `82.34` | `0.3241` | `0.3117` | `0.3458` | `51.2` | — | Whole-Night | nRF & Apollo4 `FAIL` |
 
-*\*Subject-wise mean from `per_subject_cascade_summary.csv`; pooled `0.3189` and `subj_kappa_mean=0.2979` in `cascade_summary.json`.*
-
-### Table B — `v2.1.0` Cascade Upgrade Highlights (`OUTPUT_DIR/cascade_v2/v2_cascade_summary.json`)
-
-- **`SIMPLIFY_2TIER` Verdict (`N=100` paired):** 2-tier (`ACC → PPG`) significantly outperforms 3-tier (`3T − 2T` median `-0.00549`, mean `-0.00473`, paired Wilcoxon **`p = 0.036244`**, `ΔE = +0.1742 mJ/ep`), aligning 1-to-1 with MESA's Movement + Cardiac schema.
-
-| Policy (Matched ~`50–55 mJ/ep`, `60%` target) | Pooled κ₄ | Subj κ₄ | MF1 | Energy (mJ/ep) | Buf-Fill | Wake-ups/nt |
-|---|---:|---:|---:|---:|---:|---:|
-| **`A11b_v2_dwell`** (`D_min=40, min_off=10, blend_t0_short_ppg`) | **`0.3239`** | **`0.3016`** | **`0.4323`** | `52.46` | `16.55%` | `8.64` |
-| `A10c B=6` (Clock Schedule, `tr∩te=0`) | `0.3233` | `0.3013` | `0.4281` | `53.71` | `3.37%` | `1.80` |
-| `periodic_B60` | `0.3063` | — | — | `49.87` | — | — |
-| `periodic_B12` | `0.2901` | — | — | `50.47` | — | — |
-| `random_bernoulli` | `0.2863` | — | — | `57.57` | `99.43%` | — |
+*Energy values are analytical subsystem estimates (`ASSUMPTION` IC constants; Nordic PPK2 pending). Memory Fit (Flash/SRAM) is separated from `≤500 ms` streaming latency. \*Subject-wise mean from `per_subject_cascade_summary.csv` (`0.2979` in `cascade_summary.json`).*
 
 ### Key Systems Findings
 - **Optical Activation Cliff & DAG Dominance:** `+73.0 mJ/ep` jump to activate optical PPG; additive cost summation mis-ranks `28/45` (`62.2%`) subsets (Kendall-τ = `0.76853`).
