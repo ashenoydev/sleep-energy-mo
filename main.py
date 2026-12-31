@@ -16,6 +16,7 @@ STAGES = (
     "features",
     "energy",
     "optimize",
+    "optimize_v2",
     "cascade",
     "cascade_v2",
     "c_export",
@@ -253,6 +254,38 @@ def main(argv: list[str] | None = None) -> int:
                     "method_summaries": summary["method_summaries"],
                     "mc_sensitivity_empirical_archive": summary["mc_sensitivity_empirical_archive"],
                     "summary_json": summary.get("summary_json"),
+                    "runtime_sec": summary["runtime_sec"],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.stage == "optimize_v2":
+        import json
+
+        from src.search.mofs_v2 import run_mofs_v2_stage
+
+        summary = run_mofs_v2_stage(
+            config_path=config_path,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            smoke_test=args.smoke_test,
+            folds_limit=args.folds if args.folds is not None else (1 if args.smoke_test else None),
+        )
+        print("=== optimize_v2 Summary ===")
+        print(
+            json.dumps(
+                {
+                    "version": summary["version"],
+                    "smoke_test": summary["smoke_test"],
+                    "folds_evaluated": summary["folds_evaluated"],
+                    "n_seeds": summary["n_seeds"],
+                    "target_evals_per_run": summary["target_evals_per_run"],
+                    "unified_reference": summary["unified_reference"],
+                    "methods": summary["methods"],
+                    "outputs": summary["outputs"],
                     "runtime_sec": summary["runtime_sec"],
                 },
                 indent=2,
