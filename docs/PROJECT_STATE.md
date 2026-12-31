@@ -2,7 +2,7 @@
 
 ## Current Release & Governance
 - **Frozen Baseline**: **`v1.0.0`** (DREAMT v2.2.0 Core; preserves legacy git tags `phase0`–`phase6`, snapshot `OUTPUT_DIR/releases/v1.0.0/`).
-- **Active Workstream**: Ready for `v1.x` RFC refinements or `v2.0.0` MESA external validation (see `docs/ROADMAP.md`, `docs/rfcs/`).
+- **Latest Completed Milestone**: **`v2.1.0`** (`feat/v2.1-cascade-upgrade`, RFC-001 implemented & verified; `curves-only` refresh complete, pending commit/merge).
 - **Env / Cohort**: `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj / `80,189` ep / `77` causal feat (`mixed_epochs 12,816->233`; offset discontinuity `S027, S048, S077`; split SHA256 `6b0000a3...`).
 
 ## `v1.0.0` Frozen Metrics (DREAMT `N=100`, `80,189` Identical Epochs)
@@ -12,31 +12,29 @@
   - Stability (`raw / mod / DSP` Jaccard | per-seed HV): `nsga2` `0.225/0.876/0.696 | 0.3127`; `moead` `0.270/1.000/0.830 | 0.3138`; `random` `—/0.683/0.599 | 0.3059`.
 - **Causal 3-Tier Cascade (`15/15` `temp_scaling`, `E_warmup=38.70 mJ`, `soa_int16=532,736 B` Fl / `0 B` static SRAM, nRF52840 `67.7%` PASS, Apollo4 `25.4%` PASS, `dK=0.0`)**:
   - `static_tier0` (`0.37 mJ/ep`): HMM κ₄=`0.2787` | `static_tier1` (`2.05 mJ/ep`): HMM κ₄=`0.2758` | **`static_tier2`** (`80.29 mJ/ep`): HMM κ₄=`0.3376`, subj=`0.3136±0.1558`, MF1=`0.4492`, TST=`45.63m`.
-  - **`A10c B=6`** (`51.69 mJ/ep`, `36.9%` sav, `63.3%` T2, `1.81` wu/nt, `3.39%` buf): HMM κ₄=`0.3189`, subj=`0.2834±0.1500`*, MF1=`0.4402`, TST=`46.25m`.
-  - **`A11b`** (`55.37 mJ/ep`, `32.4%` sav, `67.4%` T2, `12.36` wu/nt, `21.43%` buf): HMM κ₄=`0.3157`, subj=`0.2922±0.1433`, MF1=`0.4299`, TST=`44.44m`.
-  - CVaR-10%: 20% PPG drop `T2=-0.0412`, `A10c=-0.0257`, `A11b=-0.0233` | 20% motion+drift `T2=-0.0423`, `A10c=-0.0338`, `A11b=-0.0575`.
+  - **`A10c B=6`** (`51.69 mJ/ep`, `63.3%` T2, `1.81` wu/nt, `3.39%` buf): HMM κ₄=`0.3189`, subj=`0.2834±0.1500`*, MF1=`0.4402`, TST=`46.25m`, md-CVaR=`-0.0338`.
+  - **`A11b`** (`55.37 mJ/ep`, `67.4%` T2, `12.36` wu/nt, `21.43%` buf): HMM κ₄=`0.3157`, subj=`0.2922±0.1433`, MF1=`0.4299`, TST=`44.44m`, md-CVaR=`-0.0575`.
 - **Deep Learning Baselines**:
-  - Local (`RTX 4070 SUPER`, `177.2 MB`, `141.4s`): `Causal1DTCN` (`0s`, `82.01 mJ/ep`) κ₄=`0.2715`/subj `0.2537`, MF1=`0.3905`, TST=`55.73m`, ECE=`0.0449` | `CNNBiGRU` (night, `82.00 mJ/ep`, nRF SRAM FAIL `140.1%`) κ₄=`0.3106`/subj `0.2911`, MF1=`0.4217`, TST=`55.08m`, ECE=`0.0378`.
-  - DGX (`NVIDIA A100-SXM4-40GB`, `29,871 MB`, `52m10s`, `bf16`): `SleepPPGNet_BVP` (`0s`, `94.29 mJ/ep`, `1,682 ms` >500ms) κ₄=`0.2704`/subj `0.2433`, MF1=`0.3277`, ECE=`0.0314` | `SleepPPGNet_BVP_ACC` (`0s`, `94.70 mJ/ep`, `1,712 ms` >500ms) κ₄=`0.3100`/subj `0.2722`, MF1=`0.3427`, TST=`45.14m`, ECE=`0.0256` | `STFT_UNet_BVP_ACC` (night, `82.34 mJ/ep`, nRF FAIL `118.7/1484%`, Apollo4 FAIL `375%`) κ₄=`0.3241`/subj `0.3117`, MF1=`0.3458`, ECE=`0.0161`.
+  - Local (`RTX 4070 SUPER`, `141.4s`): `Causal1DTCN` κ₄=`0.2715` | `CNNBiGRU` (night, nRF SRAM FAIL) κ₄=`0.3106`.
+  - DGX (`A100-40GB`, `52m10s`, `bf16`): `SleepPPGNet_BVP` κ₄=`0.2704` | `SleepPPGNet_BVP_ACC` κ₄=`0.3100` | `STFT_UNet_BVP_ACC` (night, MCU FAIL) κ₄=`0.3241`.
 
-## `v1.0.0` Statistical Suite (`OUTPUT_DIR/stats/`, `n_boot=5,000`, `5.38s`)
-- **Primary NI (`δ=-0.02` subj κ₄) & TST TOST (`±5.0m`)**:
-  - `A11b` vs `Full-77`: med=`-0.00342` CI`[-0.02158,+0.01545]`, `p_NI=0.0236` (FAIL) | TST `-2.0m`, `p_TOST=0.0296` (PASS).
-  - `A11b` vs `static_tier2`: med=`-0.01856` CI`[-0.03143,-0.00613]`, `p_NI=0.5192` (FAIL) | TST `-0.75m`, `p_TOST=0.0035` (PASS).
-  - `A10c` vs `Full-77`: med=`-0.02340`, `p_NI=0.3127` (FAIL) | TST `-0.5m`, `p_TOST=0.0076` (PASS).
-  - `A10c` vs `static_tier2`: med=`-0.02346`, `p_NI=0.8520` (FAIL) | TST `+0.25m`, `p_TOST=6.45e-7` (PASS).
-- **H2H `A11b` vs `A10c` (subj `N=100`)**: κ₄ med=`+0.01707` (mean `+0.00879`, CI`[-0.00249,+0.01953]`, `p=0.1458`, `r_rb=+0.168`).
-- **Paired `N=100` Holm-Wilcoxon vs DGX DL**: `static_tier2` vs `SleepPPGNet_BVP_ACC` med=`+0.0317`, `p_holm=0.0105`, `r_rb=+0.347` (**sig win**); vs `STFT_UNet` `p_holm=0.9863`. `A11b` ties both (`0.4334`/`0.2363`). `A10c` ties SleepPPGNet (`0.6993`), borderline vs STFT (`-0.0348`, `p_holm=0.0591`).
-- **Friedman Omnibus**: κ₄ χ²=`93.20` (`p=1.24e-15`, CD=`1.5098`), MF1 `p=9.51e-32`, TST `p=1.43e-5`, SE `p=1.49e-5`.
-- **Sensitivity `N=97` vs `N=100`**: Δκ₄ `+0.00025` (Full-77) to `+0.00454` (`STFT_UNet`).
-- **OSA AHI vs `A11b` PPG Duty**: Spearman `r=-0.2260`, `p=0.0238` (Kruskal `p=0.3585`).
-- **Deliverables**: `8/8` PNG/PDF figs (visually audited + assertions), `8/8` `.tex` tables (`nan=0, none=0, empty=0`), `journal` track ready.
+## `v2.1.0` Cascade Upgrade (RFC-001, `2tier + blend_t0_short_ppg`, MESA Untouched)
+- **2-Tier vs 3-Tier Verdict (`N=100` paired)**: **`SIMPLIFY_2TIER`** (`3T-2T` mean Δsubj κ₄=`-0.00473`, med=`-0.00549`, Wilcoxon `p=0.036244`, ΔE=`+0.1742 mJ/ep`). Maps 1:1 to MESA Movement+Cardiac (`v3.0`).
+- **Dwell Sweep @ 60% (`2T + blend_t0_short_ppg`, `min_off=10`)**: `D_min=20` κ₄=`0.32044` (`10.74` wu, `20.00%` buf, `53.34 mJ`) | **`D_min=40` κ₄=`0.32389` (`8.64` wu, `16.55%` buf, `52.46 mJ`)** | `D_min=60` κ₄=`0.31609` (`7.39` wu, `14.09%` buf, `52.75 mJ`). *Neg. result:* `masked_t2_lgbm` hurt κ₄ (`0.30419`).
+- **Matched ~50–55 mJ/ep Curves (`63` rows, `886.68 s`, `D_min=40, off=10`)**:
+  - **`A11b_v2_dwell`** (`52.46 mJ`, `64.7%`): κ₄=**`0.32389`** (`+0.00819` vs `v1.0.0` `A11b`), subj=**`0.30161`**, MF1=**`0.43228`**, TST=`45.12m`, `8.64` wu, `16.55%` buf, md-CVaR=`-0.10778`.
+  - `A10c B=6` (`53.71 mJ`, `66.7%`, `tr∩te=0`): κ₄=`0.32331`, subj=`0.30133`, MF1=`0.42808`, TST=`43.91m`, `1.80` wu, `3.37%` buf, md-CVaR=`-0.05184`.
+  - `A11e_v2_trans` (`53.18 mJ`): κ₄=`0.32217` | `A11c_v2_voi` (`49.58 mJ`): κ₄=`0.31163` | `periodic_B60` (`49.87 mJ`): κ₄=`0.30628` | `periodic_B12` (`50.47 mJ`): κ₄=`0.29009` | `random` (`57.57 mJ`): κ₄=`0.28627`.
+- **Drift-Resilient Motion-SQI (`50%`, 2T)**: `raw`=`-0.04764` vs `drift_mad_v2`=`-0.04739` (`+0.00025`).
 
-## `v2.0.0` MESA Readiness
-- **Status**: `PENDING` — MESA actigraphy ready; PSG downloading under `MESA_DIR`. CLI stages `mesa_audit`, `mesa_extract`, `mesa_eval` are scaffolded in `main.py`.
+## `v1.0.0` Statistical Suite (`OUTPUT_DIR/stats/`, `n_boot=5,000`)
+- **Primary NI (`δ=-0.02` subj κ₄) & TST TOST (`±5.0m`)**: `A11b` vs `Full-77` `p_NI=0.0236` (FAIL) / TOST `0.0296` (PASS); `A11b` vs `static_tier2` `p_NI=0.5192` / TOST `0.0035`.
+- **vs DGX DL**: `static_tier2` beats `SleepPPGNet_BVP_ACC` (`p_holm=0.0105`). **Friedman**: κ₄ `p=1.24e-15`. **OSA AHI vs `A11b` duty**: `r=-0.2260`, `p=0.0238`.
+
+## `v2.0.0` / `v3.0` MESA Readiness
+- **Status**: `PENDING` — MESA actigraphy ready; PSG downloading under `MESA_DIR`. CLI stages `mesa_audit`, `mesa_extract`, `mesa_eval` scaffolded in `main.py`.
 
 ## Open TODOs
-- Export `a11d` column in `per_subject_cascade_summary.csv` for paired `N=100` Prop-2 test (`v1.x` RFC candidate).
-- Verify primary citations/DOIs for Table 5 & `docs/related_work.md` (`DREAMT`, `SleepPPG-Net`, `STFT-UNet`, `Static MOFS`).
-- Benchtop Nordic PPK2 power traces (`scripts/import_ppk2.py`) — `PENDING` (`v2.x`).
-- *Note: `A10c` subj κ₄=`0.2834` from `per_subject_cascade_summary.csv` vs. `0.2979` in `cascade_summary.json`.*
+- Commit & merge `feat/v2.1-cascade-upgrade` (`v2.1.0`), then optionally rerun `v2.1` figures/tables & paired stats.
+- Verify primary citations/DOIs (`DREAMT`, `SleepPPG-Net`, `STFT-UNet`, `Static MOFS`).
+- Benchtop Nordic PPK2 power traces (`scripts/import_ppk2.py`) — `PENDING`.

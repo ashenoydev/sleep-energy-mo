@@ -17,6 +17,7 @@ STAGES = (
     "energy",
     "optimize",
     "cascade",
+    "cascade_v2",
     "c_export",
     "dl_local",
     "report",
@@ -82,6 +83,17 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("journal", "conference"),
         default="journal",
         help="For --stage report: LaTeX table formatting track.",
+    )
+    parser.add_argument(
+        "--folds",
+        type=int,
+        default=None,
+        help="Optional cap on outer folds (e.g. --folds 1 for smoke-test).",
+    )
+    parser.add_argument(
+        "--curves-only",
+        action="store_true",
+        help="For --stage cascade_v2: refresh duty_cycle_curves.csv using 2-tier + blend_t0_short_ppg without re-running ablations.",
     )
     return parser
 
@@ -275,6 +287,21 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.stage == "cascade_v2":
+        import json
+
+        from src.cascade.v2_policies import run_cascade_v2_stage
+
+        summary = run_cascade_v2_stage(
+            cfg_path=config_path,
+            smoke_test=args.smoke_test,
+            folds_limit=args.folds if args.folds is not None else (1 if args.smoke_test else None),
+            curves_only=args.curves_only,
+        )
+        print("=== cascade_v2 Summary ===")
+        print(json.dumps(summary, indent=2))
         return 0
 
     if args.stage == "c_export":

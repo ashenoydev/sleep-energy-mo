@@ -4,11 +4,21 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
-### `v1.x` — Reviewer-Driven DREAMT Refinements (RFC-Gated)
-- Ready for scoped `exp/v1.x-<slug>` branches via `docs/rfcs/`.
-
 ### `v2.0.0` — MESA External Validation & Artifact Freeze
 - Planned: MESA cohort audit (`mesa_audit`), harmonized extraction (`mesa_extract`), locked zero-shot `A11b` vs. `A10c` & internal replication (`mesa_eval`), refreshed Fig 7/8 & Table 3, and Python 3.12 Docker artifact.
+
+---
+
+## [2.1.0] - 2026-12-31 — Cascade Cold-Start Mitigation, 2T vs 3T Ablation & Duty-Cycle Curves (RFC-001)
+Nested 5-fold subject-grouped CV on DREAMT (`N=100`, MESA untouched) via `src/cascade/v2_policies.py` (`--stage cascade_v2` + `--curves-only` refresh `886.68 s`).
+- **Added**: `D_min` PPG on-time lock + `min_off` cooldown, `assert_min_ppg_bout_length`, causal 60s short-window PPG features, `blend_t0_short_ppg` vs. `masked_t2_lgbm` (20% NaN HRV), warm-up-aware VOI (`A11c_v2_voi_warmup`), transition-aware gate (`A11e_v2_transition`), drift-resilient MAD Motion-SQI gate, full `10%..90%` duty-cycle Pareto curves (`63` rows, `2tier + blend_t0_short_ppg`), and `tests/test_cascade_v2.py` (`49 passed`).
+- **2-tier vs 3-tier verdict (`N=100` paired)**: **`SIMPLIFY_2TIER`** (`3T-2T` mean Δsubj κ₄=`-0.00473`, med=`-0.00549`, Wilcoxon `p=0.036244`, ΔMF1=`-0.00090`, ΔE=`+0.1742 mJ/ep`). Maps 1-to-1 to MESA Movement+Cardiac schema.
+- **Cold-start & dwell sweep @ 60% (`2tier + blend_t0_short_ppg`, `min_off=10`)**: `D_min=20` κ₄=`0.32044` (`10.74` wu/nt, `20.00%` buf) | **`D_min=40` κ₄=`0.32389` (`8.64` wu/nt, `16.55%` buf, `52.46 mJ/ep`)** | `D_min=60` κ₄=`0.31609` (`7.39` wu/nt, `14.09%` buf). *Negative result*: `masked_t2_lgbm` degraded κ₄ (`0.30419` at `D_min=20`) and increased chatter.
+- **Matched ~50–55 mJ/ep curves vs `v1.0.0` (`A11b` `0.3157`, `55.37 mJ`, `21.43%` buf, `12.36` wu/nt)**:
+  - **`A11b_v2_dwell` (`D_min=40, off=10`)**: `52.46 mJ/ep`, κ₄=**`0.32389`** (`+0.00819`), subj=**`0.30161`**, MF1=**`0.43228`**, TST=`45.12 m`, `8.64` wu/nt (`-30.1%`), `16.55%` buf (`-4.88 pp`), md-CVaR=`-0.10778`.
+  - `A10c_time_of_night_b6`: `53.71 mJ/ep`, κ₄=`0.32331`, subj=`0.30133`, MF1=`0.42808`, TST=`43.91 m`, `1.80` wu/nt, `3.37%` buf, md-CVaR=`-0.05184` (`tr∩te=0` audited).
+  - `A11e_v2_transition`: `53.18 mJ/ep`, κ₄=`0.32217` | `A11c_v2_voi_warmup`: `49.58 mJ/ep`, κ₄=`0.31163` | `periodic_B60`: `49.87 mJ/ep`, κ₄=`0.30628` | `periodic_B12`: `50.47 mJ/ep`, κ₄=`0.29009` | `random_bernoulli`: `57.57 mJ/ep`, κ₄=`0.28627`.
+- **Drift-resilient Motion-SQI (`50%` duty, 2T)**: raw CVaR-10%=`-0.04764` vs. drift-resilient MAD=`-0.04739` (`+0.00025`).
 
 ---
 
