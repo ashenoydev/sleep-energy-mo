@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-v2.2` (migrated from legacy `RFC-002`)
 - **Version:** `v2.2` (`v2.2.0`)
 - **Parent Major Rollup:** [`docs/releases/v2.md`](../releases/v2.md)
-- **Status:** `IMPLEMENTED` (full 5-fold run completed at `OUTPUT_DIR/search_v2/mofs_v2_summary.json`; awaiting closeout PR/tag)
+- **Status:** `IMPLEMENTED (v2.2.0)` (full 5-fold run verified at `OUTPUT_DIR/search_v2/mofs_v2_summary.json`)
 - **Git Tag / Branch:** `feat/v2.2-mofs-baselines` (`f29d661` merged via PR #2 `3d5cab8` into `main`)
 - **Date:** `2026-12-31`
 
@@ -57,7 +57,8 @@
 | `rfe` | `30` | `0.052917 ± 0.041728` | `0.102006` | `0.405660` | `0.493436` | `0.5320 / 1.0000 / 0.9455` |
 | `l1_topk` | `30` | `0.033632 ± 0.043613` | `0.114824` | `0.636654` | `0.793570` | `0.4555 / 0.9000 / 0.7727` |
 
-- **Equal-Budget Gap:** At identical `25,920` evaluations, `nsga2` (`0.16650`) and `moead` (`0.16721`) clearly dominate `random_eq25920` (`0.15747`, **`-0.00903` to `-0.00974` HV**) and nearly halve `IGD+` (`0.02366` / `0.02591` vs. **`0.04467`**).
+- **Equal-Budget Gap:** At identical `25,920` evaluations, `nsga2` (`0.166500`) and `moead` (`0.167208`) clearly dominate `random_eq25920` (`0.157469`, **`-0.009031` to `-0.009739` HV**) and nearly halve `IGD+` (`0.023658` / `0.025908` vs. **`0.044671`**). **Zero eval-budget asymmetry remains** (`nsga2`, `moead`, `nsga2_additive`, `nsga2_no_mod_mut`, `nsga2_no_night`, and `random_eq25920` all at `25,920` total evals across `3 seeds × 5 outer folds`).
+- **Pareto Coverage (`C-metric`, union fronts, `OUTPUT_DIR/search_v2/mofs_v2_c_metric.csv`):** `C(nsga2, X)` covers `0.8966` of `random_eq25920`, `0.8421` of `greedy_dag_alpha`, `0.4933` of `moead`, and `1.0000` of `cafs_greedy`/`mrmr`/`mi_topk`/`l1_topk`/`rfe`; `C(moead, X)` covers `0.7586` of `random_eq25920`, `0.2667` of `cafs_greedy`, `0.1824` of `nsga2`, `0.9286` of `mrmr`, and `1.0000` of `mi_topk`/`l1_topk`/`rfe`. Reverse coverage of `nsga2` by `random_eq25920` is only `0.0235` (`0.0933` of `moead`).
 
 ## 8. Honest Limitations, Negative Results & Handoff
 - **Evaluation Budget vs. Greedy Efficiency:** Greedy baselines (`greedy_dag_alpha`: `390` evals, `97.42 s`) achieve strong determinism (`DSP Jaccard = 1.0`) at a fraction of the compute, though clearly trailing evolutionary fronts (`0.13409` vs. `0.16721` HV).

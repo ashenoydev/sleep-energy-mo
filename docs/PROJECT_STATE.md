@@ -23,7 +23,7 @@
   - **`A11b_v2_dwell`** (`52.46 mJ`): κ₄=**`0.32389`**, subj=**`0.30161`**, MF1=**`0.43228`**, `8.64` wu, `16.55%` buf, md-CVaR=`-0.10778`.
   - `A10c B=6` (`53.71 mJ`, `tr∩te=0`): `0.32331` (`1.80` wu, `3.37%` buf) | `periodic_B60` `0.30628` | `periodic_B12` `0.29009` | `random` `0.28627`.
 
-## `v2.2` Implemented (`OUTPUT_DIR/search_v2/`, [`RFC-v2.2`](rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md))
+## `v2.2` Implemented (`v2.2.0`, `OUTPUT_DIR/search_v2/`, [`RFC-v2.2`](rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md))
 - **Unified Reference (`[1.0, 1.5, 1.05]`, `ref_front=276`, `15,956.82 s`):** `moead` `hv=0.167208` (`igd+=0.025908`) | `nsga2` `hv=0.166500` (**`igd+=0.023658`**) | `random_eq25920` `0.157469` (`igd+=0.044671`) | `greedy_dag_alpha` `0.134091` | `cafs_greedy` `0.113609` | `mi_topk` `0.112489` | `mrmr` `0.105017` | `rfe` `0.052917` | `l1_topk` `0.033632`.
 
 ## `v3.1`–`v3.2` MESA Download Status (Untouched Until `v2.5.0` Freeze)

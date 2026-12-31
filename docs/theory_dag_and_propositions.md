@@ -1,6 +1,6 @@
 # Formal Mixed-Integer Shared-Cost Energy DAG & Propositions
 
-This document consolidates the formal mathematical model for `SleepEnergyMO` (`v2.2.0`, [RFC-002](rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md)), extending the initial sketches in [`theory_propositions.md`](theory_propositions.md) with:
+This document consolidates the formal mathematical model for `SleepEnergyMO` (`v2.2.0`, [`RFC-v2.2`](rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md)), extending the initial sketches in [`theory_propositions.md`](theory_propositions.md) with:
 1. A mixed-integer formulation of the shared-cost 13-node Energy DAG including cold-start warm-up and dwell-amortized buffer-fill state cost $E_{\text{state}}(s_{t-1}, s_t)$ anchored to `v2.1.0`'s inverted-U $D_{\min}=40$ sweet spot.
 2. **Proposition 1**: Independent additive feature-cost summation breaks Pareto dominance order under shared DSP/sensor nodes (tied empirically to `28/45 = 62.2%` dominance reversal and Kendall-$\tau = 0.76853$).
 3. **Proposition 2**: Calibration-error bound on entropy-gated sensor-escalation regret (tied empirically to the subject-clustered $N=100$ DREAMT cascade).

@@ -22,7 +22,7 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 Full 5-fold unified benchmark (`15,956.82 s`, `OUTPUT_DIR/search_v2/mofs_v2_summary.json`, code merged via PR #2 `3d5cab8`).
 - **Added**: `src/search/indicators.py`, `src/search/mofs_v2.py`, `tests/test_mofs_v2_indicators.py`, `docs/theory_dag_and_propositions.md`, `main.py --stage optimize_v2`.
 - **Remediated `v1.3` Limitations**: Equalized Random Search to `25,920` evals (`random_eq25920`, `3 seeds × 5 folds`) and unified all 12 methods under common reference (`ideal=[0.64988, 0.84218, 0.002937]`, `nadir=[0.87882, 1.38099, 0.99852]`, `hv_ref_point=[1.0, 1.5, 1.05]`, `ref_front_size=276`).
-- **Verified Deltas (`mofs_v2_indicators.csv`)**: `moead` `hv_mean=0.167208 ± 0.011898` (`igd+=0.025908`, `eps+=0.086533`) | `nsga2` `hv_mean=0.166500 ± 0.011176` (`igd+=0.023658`, `eps+=0.076761`) | `random_eq25920` `0.157469 ± 0.010793` (`igd+=0.044671`) | `greedy_dag_alpha` (`390` evals) `0.134091` | `cafs_greedy` (`365` evals) `0.113609` | `mi_topk` `0.112489` | `mrmr` `0.105017` | `rfe` `0.052917` | `l1_topk` `0.033632`.
+- **Verified Deltas (`mofs_v2_indicators.csv`, `mofs_v2_c_metric.csv`)**: `moead` `hv_mean=0.167208 ± 0.011898` (`igd+=0.025908`, `eps+=0.086533`) | `nsga2` `hv_mean=0.166500 ± 0.011176` (`igd+=0.023658`, `eps+=0.076761`) | `random_eq25920` `0.157469 ± 0.010793` (`igd+=0.044671`) | `greedy_dag_alpha` (`390` evals) `0.134091` | `cafs_greedy` (`365` evals) `0.113609` | `mi_topk` `0.112489` | `mrmr` `0.105017` | `rfe` `0.052917` | `l1_topk` `0.033632`. `C(nsga2, random_eq25920)=0.8966` (rev `0.0235`); `C(moead, random_eq25920)=0.7586` (rev `0.0933`); zero eval-budget asymmetry remains.
 
 ---
 
