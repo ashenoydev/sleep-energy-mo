@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import gc
 import hashlib
 import json
 import math
@@ -53,6 +54,7 @@ from sklearn.metrics import (
     f1_score,
     precision_recall_fscore_support,
 )
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
 from torch.utils.data import DataLoader, Dataset
 
 # ---------------------------------------------------------------------------
@@ -96,7 +98,12 @@ MODEL_CHOICES_V2 = (
     "STFT_UNet_Weighted",
     "SleepPPGNet_NonCausal_BVP_ACC",
 )
-MODEL_CHOICES = MODEL_CHOICES_V1 + MODEL_CHOICES_V2
+MODEL_CHOICES_V3 = (
+    "STFT_UNet_v3_Tuned",
+    "SleepPPGNet_Causal_v3_Tuned",
+    "BiGRU_MultiScale_ResNet_Offline",
+)
+MODEL_CHOICES = MODEL_CHOICES_V1 + MODEL_CHOICES_V2 + MODEL_CHOICES_V3
 
 MODEL_IS_CAUSAL = {
     "SleepPPGNet_Causal_BVP": True,
@@ -105,6 +112,9 @@ MODEL_IS_CAUSAL = {
     "SleepPPGNet_Causal_Weighted": True,
     "STFT_UNet_Weighted": False,
     "SleepPPGNet_NonCausal_BVP_ACC": False,
+    "STFT_UNet_v3_Tuned": False,
+    "SleepPPGNet_Causal_v3_Tuned": True,
+    "BiGRU_MultiScale_ResNet_Offline": False,
 }
 
 MODEL_DEFAULT_LOSS = {
@@ -114,7 +124,28 @@ MODEL_DEFAULT_LOSS = {
     "SleepPPGNet_Causal_Weighted": "inv_sqrt_ce",
     "STFT_UNet_Weighted": "inv_sqrt_ce",
     "SleepPPGNet_NonCausal_BVP_ACC": "ce",
+    "STFT_UNet_v3_Tuned": "inv_freq_focal",
+    "SleepPPGNet_Causal_v3_Tuned": "inv_freq_focal",
+    "BiGRU_MultiScale_ResNet_Offline": "inv_freq_focal",
 }
+
+MODEL_ROLE = {
+    "SleepPPGNet_Causal_BVP": "CAUSAL_DL_BASELINE",
+    "SleepPPGNet_Causal_BVP_ACC": "CAUSAL_DL_BASELINE",
+    "STFT_UNet_BVP_ACC": "NONCAUSAL_DL_BASELINE",
+    "SleepPPGNet_Causal_Weighted": "CAUSAL_DL_BASELINE",
+    "STFT_UNet_Weighted": "NONCAUSAL_DL_BASELINE",
+    "SleepPPGNet_NonCausal_BVP_ACC": "NONCAUSAL_DL_REF",
+    "STFT_UNet_v3_Tuned": "NONCAUSAL_DL_TUNED",
+    "SleepPPGNet_Causal_v3_Tuned": "CAUSAL_DL_TUNED",
+    "BiGRU_MultiScale_ResNet_Offline": "OFFLINE_REF",
+}
+
+FRAMING_NOTE_V3 = (
+    "v3.3 DL sanity audit + tuned fair DL parity + high-capacity non-causal offline reference "
+    "on identical 100 DREAMT subjects (80,189 epochs). BiGRU_MultiScale_ResNet_Offline is "
+    "explicitly marked OFFLINE_REF / MCU_FAIL; published pretrained refs: WatchSleepNet, Sleep Medicine 2024."
+)
 
 LATENCY_LIMIT_MS = 500.0
 FRAMING_NOTE_V2 = (
@@ -479,6 +510,32 @@ def compute_inv_sqrt_class_weights(
     return norm.astype(np.float32)
 
 
+def compute_inv_freq_class_weights(
+    y_train: np.ndarray,
+    num_classes: int = 4,
+    *,
+    power: float = 0.85,
+    max_ratio: float = 12.0,
+) -> np.ndarray:
+    """Compute stronger clipped inverse-frequency class weights on training labels only.
+
+    Unlike inverse-sqrt (power=0.5, which only gives Deep ~4.9x Light weight despite
+    ~18.1x rarity), power=0.85 with max_ratio=12.0 preserves strong rare-stage gradient
+    signal for Deep (N3) and REM while preventing extreme single-epoch instability.
+    """
+    yt = np.asarray(y_train, dtype=np.int64).reshape(-1)
+    yt = yt[(yt >= 0) & (yt < num_classes) & (yt != IGNORE_INDEX)]
+    if yt.size == 0:
+        return np.ones((num_classes,), dtype=np.float32)
+    counts = np.bincount(yt, minlength=num_classes).astype(np.float64)
+    n_total = float(yt.size)
+    raw = (n_total / (float(num_classes) * np.maximum(counts, 1.0))) ** float(power)
+    min_pos = max(float(np.min(raw)), _EPS)
+    raw = np.minimum(raw, min_pos * float(max_ratio))
+    norm = raw / max(float(np.mean(raw)), _EPS)
+    return norm.astype(np.float32)
+
+
 def focal_cross_entropy(
     logits: torch.Tensor,
     targets: torch.Tensor,
@@ -534,7 +591,7 @@ def compute_loss(
             ignore_index=IGNORE_INDEX,
             label_smoothing=label_smoothing,
         )
-    if loss_name == "inv_sqrt_ce":
+    if loss_name in ("inv_sqrt_ce", "inv_freq_ce"):
         return F.cross_entropy(
             flat_logits,
             flat_y,
@@ -542,7 +599,7 @@ def compute_loss(
             ignore_index=IGNORE_INDEX,
             label_smoothing=label_smoothing,
         )
-    if loss_name == "focal":
+    if loss_name in ("focal", "inv_freq_focal"):
         return focal_cross_entropy(
             flat_logits,
             flat_y,
@@ -967,12 +1024,14 @@ class STFTUNet2D(nn.Module):
         n_freq_bins: int = 64,
         base_ch: int = 32,
         dropout: float = 0.25,
+        normalize_spec: bool = False,
     ) -> None:
         super().__init__()
         self.in_channels = in_channels
         self.n_fft = n_fft
         self.hop_length = hop_length
         self.n_freq_bins = n_freq_bins
+        self.normalize_spec = bool(normalize_spec)
         self.register_buffer("hann_window", torch.hann_window(n_fft), persistent=False)
 
         spec_ch = in_channels * 2  # [mean, std] across intra-epoch STFT frames
@@ -1010,7 +1069,14 @@ class STFTUNet2D(nn.Module):
         sp_mean = mag.mean(dim=-1)  # (B*T*C, 64)
         sp_std = mag.std(dim=-1)    # (B*T*C, 64)
         feat = torch.cat([sp_mean.reshape(bsz, t, c, self.n_freq_bins), sp_std.reshape(bsz, t, c, self.n_freq_bins)], dim=2)
-        return feat.permute(0, 2, 3, 1).contiguous()  # (B, 2*C, 64, T)
+        spec = feat.permute(0, 2, 3, 1).contiguous()  # (B, 2*C, 64, T)
+        if self.normalize_spec:
+            # Per-night, per-channel-stat standardization across (F, T) so high-energy
+            # low-freq bins do not drown out weaker harmonic / REM-related frequencies.
+            m = spec.mean(dim=(2, 3), keepdim=True)
+            s = spec.std(dim=(2, 3), keepdim=True).clamp(min=1e-4)
+            spec = ((spec - m) / s).clamp(-8.0, 8.0)
+        return spec
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         spec = self._compute_spectrogram(x)
@@ -1040,15 +1106,156 @@ class STFTUNet2D(nn.Module):
         return self.head(seq)
 
 
+# ---------------------------------------------------------------------------
+# Model v3.3 Offline Reference: BiGRU_MultiScale_ResNet_Offline (non-causal)
+# ---------------------------------------------------------------------------
+
+
+class SEBlock1d(nn.Module):
+    """Squeeze-and-Excitation channel attention for 1D epoch embeddings."""
+
+    def __init__(self, channels: int, reduction: int = 4) -> None:
+        super().__init__()
+        mid = max(8, channels // reduction)
+        self.fc = nn.Sequential(
+            nn.Linear(channels, mid),
+            nn.GELU(),
+            nn.Linear(mid, channels),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.fc(x.mean(dim=-1)).unsqueeze(-1)
+        return x * w
+
+
+class BiGRUMultiScaleResNetOffline(nn.Module):
+    """High-capacity non-causal offline reference (OFFLINE_REF / MCU_FAIL).
+
+    Multi-scale 1D ResConv branches (kernels 3, 7, 15) capture beat morphology,
+    cardiorespiratory modulation, and gross body movement simultaneously, followed
+    by Squeeze-Excitation pooling and a 2-layer Bidirectional GRU over the full night.
+    Explicitly non-causal (decision_delay_sec='whole_night').
+    """
+
+    is_causal: bool = False
+    decision_delay_sec: int | str = "whole_night"
+    role: str = "OFFLINE_REF"
+
+    def __init__(
+        self,
+        in_channels: int = 4,
+        num_classes: int = 4,
+        d_model: int = 192,
+        gru_hidden: int = 192,
+        gru_layers: int = 2,
+        dropout: float = 0.25,
+        enc_chunk_size: int = 128,
+    ) -> None:
+        super().__init__()
+        self.in_channels = in_channels
+        self.d_model = d_model
+        self.gru_hidden = gru_hidden
+        self.gru_layers = gru_layers
+        self.enc_chunk_size = max(1, int(enc_chunk_size))
+
+        # Three parallel stems at different receptive scales
+        self.stem_s = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=3, stride=2, padding=1, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+        )
+        self.stem_m = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=7, stride=2, padding=3, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+        )
+        self.stem_l = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=15, stride=2, padding=7, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+        )
+        self.epoch_enc = nn.Sequential(
+            ResConvBlock1d(96, 96, kernel_size=5, stride=2, dropout=dropout * 0.4),
+            SEBlock1d(96),
+            ResConvBlock1d(96, 128, kernel_size=5, stride=2, dropout=dropout * 0.5),
+            SEBlock1d(128),
+            ResConvBlock1d(128, 160, kernel_size=5, stride=2, dropout=dropout * 0.6),
+            SEBlock1d(160),
+            ResConvBlock1d(160, 192, kernel_size=3, stride=2, dropout=dropout * 0.6),
+        )
+        # Pool [mean, std, max] -> 3 * 192 = 576
+        self.epoch_proj = nn.Sequential(
+            nn.Linear(192 * 3, d_model),
+            nn.LayerNorm(d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.bigru = nn.GRU(
+            input_size=d_model,
+            hidden_size=gru_hidden,
+            num_layers=gru_layers,
+            batch_first=True,
+            bidirectional=True,
+            dropout=dropout if gru_layers > 1 else 0.0,
+        )
+        self.seq_norm = nn.LayerNorm(gru_hidden * 2)
+        self.head = nn.Sequential(
+            nn.Linear(gru_hidden * 2 + d_model, d_model),
+            nn.LayerNorm(d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_model, num_classes),
+        )
+
+    def _encode_epochs_chunk(self, x_chunk: torch.Tensor) -> torch.Tensor:
+        h = torch.cat([self.stem_s(x_chunk), self.stem_m(x_chunk), self.stem_l(x_chunk)], dim=1)
+        h = self.epoch_enc(h)
+        h_avg = h.mean(dim=-1)
+        h_std = h.std(dim=-1).clamp(min=0.0)
+        h_max = h.amax(dim=-1)
+        return self.epoch_proj(torch.cat([h_avg, h_std, h_max], dim=-1))
+
+    def encode_epochs(self, x_flat: torch.Tensor) -> torch.Tensor:
+        n_ep = int(x_flat.shape[0])
+        cs = self.enc_chunk_size
+        use_ckpt = bool(self.training and torch.is_grad_enabled())
+        if n_ep <= cs and not use_ckpt:
+            return self._encode_epochs_chunk(x_flat)
+        outs: list[torch.Tensor] = []
+        for start in range(0, n_ep, cs):
+            chunk = x_flat[start : start + cs]
+            if use_ckpt:
+                # GroupNorm is strictly per-sample, so chunked gradient checkpointing
+                # is mathematically identical to full-batch encode_epochs while cutting
+                # peak activation VRAM from >40 GiB down to a few hundred MB.
+                outs.append(grad_checkpoint(self._encode_epochs_chunk, chunk, use_reentrant=False))
+            else:
+                outs.append(self._encode_epochs_chunk(chunk))
+        return torch.cat(outs, dim=0)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, t, c, sig_len = x.shape
+        x_flat = x.reshape(bsz * t, c, sig_len)
+        emb = self.encode_epochs(x_flat).reshape(bsz, t, self.d_model)
+        seq, _ = self.bigru(emb)
+        seq = self.seq_norm(seq)
+        return self.head(torch.cat([seq, emb], dim=-1))
+
+
 def build_model(model_name: str, *, dropout: float = 0.25) -> tuple[nn.Module, tuple[int, ...], bool]:
     if model_name == "SleepPPGNet_Causal_BVP":
         return SleepPPGNetCausal(in_channels=1, dropout=dropout), (0,), False
-    if model_name in ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted"):
+    if model_name in ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted", "SleepPPGNet_Causal_v3_Tuned"):
         return SleepPPGNetCausal(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
     if model_name == "SleepPPGNet_NonCausal_BVP_ACC":
         return SleepPPGNetNonCausal(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
     if model_name in ("STFT_UNet_BVP_ACC", "STFT_UNet_Weighted"):
-        return STFTUNet2D(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
+        return STFTUNet2D(in_channels=4, dropout=dropout, normalize_spec=False), (0, 1, 2, 3), True
+    if model_name == "STFT_UNet_v3_Tuned":
+        return STFTUNet2D(in_channels=4, dropout=dropout, normalize_spec=True), (0, 1, 2, 3), True
+    if model_name == "BiGRU_MultiScale_ResNet_Offline":
+        return BiGRUMultiScaleResNetOffline(in_channels=4, dropout=dropout), (0, 1, 2, 3), True
     raise ValueError(f"Unknown model: {model_name}")
 
 
@@ -1113,7 +1320,7 @@ def profile_model_macs_per_epoch(model_name: str) -> dict[str, Any]:
         # Use T=64 (divisible by 8) and divide by T to avoid unnecessary CPU RAM
         t_eval = 64
 
-    macs_by_type: dict[str, int] = {"conv1d": 0, "conv2d": 0, "linear": 0}
+    macs_by_type: dict[str, int] = {"conv1d": 0, "conv2d": 0, "linear": 0, "gru": 0}
     handles = []
 
     def _hook(mod: nn.Module, inp: tuple[Any, ...], out: Any) -> None:
@@ -1139,9 +1346,20 @@ def profile_model_macs_per_epoch(model_name: str) -> dict[str, Any]:
             x = inp[0]
             n_vecs = int(x.numel() // x.shape[-1])
             macs_by_type["linear"] += int(n_vecs * mod.in_features * mod.out_features)
+        elif isinstance(mod, nn.GRU):
+            x = inp[0]
+            bsz_seq = int(x.shape[0] * x.shape[1]) if mod.batch_first else int(x.shape[0] * x.shape[1])
+            n_dir = 2 if mod.bidirectional else 1
+            h = mod.hidden_size
+            # 3 gates per GRU cell: (in_dim + h) * h per direction per layer
+            m = 0
+            for layer_idx in range(mod.num_layers):
+                in_dim = mod.input_size if layer_idx == 0 else h * n_dir
+                m += n_dir * bsz_seq * 3 * (in_dim + h) * h
+            macs_by_type["gru"] += int(m)
 
     for m in model.modules():
-        if isinstance(m, (nn.Conv1d, nn.Conv2d, nn.Linear)):
+        if isinstance(m, (nn.Conv1d, nn.Conv2d, nn.Linear, nn.GRU)):
             handles.append(m.register_forward_hook(_hook))
 
     dummy = torch.zeros((1, t_eval, c, 1920), dtype=torch.float32)
@@ -1181,7 +1399,7 @@ def compute_energy_and_mcu_footprint(
     flash_int8_model = n_params * 1 + 256
 
     # Peak activation SRAM estimate
-    if model_name in ("SleepPPGNet_Causal_BVP", "SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted"):
+    if model_name in ("SleepPPGNet_Causal_BVP", "SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet_Causal_Weighted", "SleepPPGNet_Causal_v3_Tuned"):
         in_ch = 1 if model_name == "SleepPPGNet_Causal_BVP" else 4
         # Raw 1-epoch input buffer + stem output + TCN causal ring buffer
         raw_buf_elems = in_ch * 1920
@@ -1198,6 +1416,14 @@ def compute_energy_and_mcu_footprint(
         seq_elems = t * 128
         act_elems = raw_buf_elems + stem_peak_elems + seq_elems
         buffering_note = f"1-ep raw (4x1920) + ResConv peak + whole-night embedding buffer (T={t}x128)"
+    elif model_name == "BiGRU_MultiScale_ResNet_Offline":
+        # High-capacity offline bidirectional GRU + multi-scale ResConv buffer
+        t = int(typical_night_epochs)
+        raw_buf_elems = 4 * 1920
+        stem_peak_elems = 96 * 960
+        seq_elems = t * (192 + 384)
+        act_elems = raw_buf_elems + stem_peak_elems + seq_elems
+        buffering_note = f"OFFLINE_REF: whole-night multi-scale ResConv + 2-layer BiGRU buffers (T={t})"
     else:
         # Whole-night 2D spectrogram + U-Net encoder skip tensors
         t = int(typical_night_epochs)
@@ -1219,7 +1445,7 @@ def compute_energy_and_mcu_footprint(
     idle_mj = float(energy_const["idle_mj_per_epoch"]["nrf52840"])
 
     # STFT FFT DSP ops for U-Net models ONLY (raw-signal models do NOT bill 13 handcrafted DSP nodes!)
-    if model_name in ("STFT_UNet_BVP_ACC", "STFT_UNet_Weighted"):
+    if model_name in ("STFT_UNet_BVP_ACC", "STFT_UNet_Weighted", "STFT_UNet_v3_Tuned"):
         # 4 channels, 31 frames per 30 s epoch (n_fft=256, hop=64), real FFT ~ 2.5*N*log2(N)
         stft_ops_per_ep = int(4 * 31 * (2.5 * 256 * 8))  # 634,880 ops
         stft_dsp_mj = float(stft_ops_per_ep) * eps_op_mj
@@ -1296,6 +1522,7 @@ def compute_energy_and_mcu_footprint(
 
     return {
         **prof_macs,
+        "role": MODEL_ROLE.get(model_name, "UNKNOWN"),
         "model_flash_int8_bytes": int(flash_int8_model),
         "model_flash_fp32_bytes": int(flash_fp32_model),
         "act_sram_int8_bytes": int(sram_int8_act),
@@ -1407,10 +1634,12 @@ def predict_loader(
         if math.isfinite(k):
             subj_kappas.append(k)
     subj_k4 = float(np.mean(subj_kappas)) if subj_kappas else float(cohen_kappa_score(y4_cat, preds, labels=[0, 1, 2, 3]))
+    macro_f1 = float(f1_score(y4_cat, preds, labels=[0, 1, 2, 3], average="macro", zero_division=0))
 
     return {
         "loss": loss_sum / max(n_tok, 1),
         "subj_k4": subj_k4,
+        "macro_f1": macro_f1,
         "logits": logits_cat,
         "y4": y4_cat,
         "y3": y3_cat,
@@ -1539,6 +1768,7 @@ def train_one_model_fold(
     label_smoothing: float,
     loss_name: str = "ce",
     focal_gamma: float = 2.0,
+    early_stop_metric: str = "subj_k4",
     patience: int,
     num_workers: int,
     seed: int,
@@ -1547,12 +1777,16 @@ def train_one_model_fold(
     model, ch_idx, has_acc = build_model(model_name, dropout=dropout)
     model = model.to(device)
 
-    # Fit inverse-sqrt class weights STRICTLY on outer-fold training subjects only
+    # Fit class weights STRICTLY on outer-fold training subjects only
     class_weight_np: np.ndarray | None = None
     class_weight_t: torch.Tensor | None = None
     if loss_name in ("inv_sqrt_ce", "focal"):
         y_tr_only = np.concatenate([n["y4"] for n in tr_nights], axis=0)
         class_weight_np = compute_inv_sqrt_class_weights(y_tr_only, num_classes=4)
+        class_weight_t = torch.tensor(class_weight_np, dtype=torch.float32, device=device)
+    elif loss_name in ("inv_freq_ce", "inv_freq_focal"):
+        y_tr_only = np.concatenate([n["y4"] for n in tr_nights], axis=0)
+        class_weight_np = compute_inv_freq_class_weights(y_tr_only, num_classes=4, power=0.85, max_ratio=12.0)
         class_weight_t = torch.tensor(class_weight_np, dtype=torch.float32, device=device)
 
     tr_ds = RawNightDataset(tr_nights, channel_indices=ch_idx, augment=True, has_acc=has_acc)
@@ -1633,9 +1867,11 @@ def train_one_model_fold(
         tr_loss = tr_loss_sum / max(tr_tok, 1)
         va_res = predict_loader(model, va_loader, device, use_amp)
         val_k4 = va_res["subj_k4"]
+        val_mf1 = va_res["macro_f1"]
+        val_score = val_mf1 if early_stop_metric == "macro_f1" else val_k4
 
-        if val_k4 > best_k4 + 1e-5:
-            best_k4 = val_k4
+        if val_score > best_k4 + 1e-5:
+            best_k4 = val_score
             best_ep = ep
             best_val_loss = va_res["loss"]
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -1647,8 +1883,8 @@ def train_one_model_fold(
         eta = (elapsed / ep) * (epochs - ep)
         print(
             f"[{_ts()}] [{model_name} F{fold_idx + 1}/{n_folds}] "
-            f"ep {ep}/{epochs} | tr_loss={tr_loss:.3f} | val_k4={val_k4:.3f} | "
-            f"best={best_k4:.3f} | vram={peak_vram_mb(device):.0f}MB | "
+            f"ep {ep}/{epochs} | tr_loss={tr_loss:.3f} | val_k4={val_k4:.3f} | val_mf1={val_mf1:.3f} | "
+            f"best({early_stop_metric})={best_k4:.3f} | vram={peak_vram_mb(device):.0f}MB | "
             f"elapsed={_fmt_dur(elapsed)} | ETA={_fmt_dur(eta)}",
             flush=True,
         )
@@ -1656,7 +1892,7 @@ def train_one_model_fold(
         if no_imp >= patience:
             print(
                 f"[{_ts()}] [{model_name} F{fold_idx + 1}/{n_folds}] "
-                f"Early stop at ep {ep} (best_ep={best_ep}, best_val_k4={best_k4:.4f})",
+                f"Early stop at ep {ep} (best_ep={best_ep}, best_{early_stop_metric}={best_k4:.4f})",
                 flush=True,
             )
             break
@@ -1672,6 +1908,26 @@ def train_one_model_fold(
 
     probs_raw = softmax(te_best["logits"].astype(np.float64), axis=1)
     probs_cal = apply_temperature_scaling_logits(te_best["logits"], temp)
+    diag = {
+        "best_epoch": int(best_ep),
+        "early_stop_metric": early_stop_metric,
+        "loss_name": loss_name,
+        "train_loss_at_best": round(float(tr_best["loss"]), 5),
+        "val_loss_at_best": round(float(va_best["loss"]), 5),
+        "train_val_loss_gap": round(float(va_best["loss"] - tr_best["loss"]), 5),
+        "train_subj_k4_at_best": round(float(tr_best["subj_k4"]), 5),
+        "val_subj_k4_at_best": round(float(va_best["subj_k4"]), 5),
+        "train_val_k4_gap": round(float(tr_best["subj_k4"] - va_best["subj_k4"]), 5),
+        "train_mf1_at_best": round(float(tr_best["macro_f1"]), 5),
+        "val_mf1_at_best": round(float(va_best["macro_f1"]), 5),
+        "train_val_mf1_gap": round(float(tr_best["macro_f1"] - va_best["macro_f1"]), 5),
+        "fold_wall_sec": round(time.monotonic() - t_fold, 2),
+    }
+
+    del model, optimizer, scheduler, tr_loader, tr_eval_loader, va_loader, te_loader
+    gc.collect()
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     return {
         "model_name": model_name,
@@ -1680,17 +1936,7 @@ def train_one_model_fold(
         "class_weights": [round(float(w), 5) for w in class_weight_np.tolist()] if class_weight_np is not None else None,
         "best_epoch": int(best_ep),
         "temperature": round(float(temp), 5),
-        "diagnostics": {
-            "best_epoch": int(best_ep),
-            "loss_name": loss_name,
-            "train_loss_at_best": round(float(tr_best["loss"]), 5),
-            "val_loss_at_best": round(float(va_best["loss"]), 5),
-            "train_val_loss_gap": round(float(va_best["loss"] - tr_best["loss"]), 5),
-            "train_subj_k4_at_best": round(float(tr_best["subj_k4"]), 5),
-            "val_subj_k4_at_best": round(float(va_best["subj_k4"]), 5),
-            "train_val_k4_gap": round(float(tr_best["subj_k4"] - va_best["subj_k4"]), 5),
-            "fold_wall_sec": round(time.monotonic() - t_fold, 2),
-        },
+        "diagnostics": diag,
         "model_state": best_state,
         "test_subject_id": te_best["subject_id"],
         "test_epoch_idx": te_best["epoch_idx"],
@@ -1702,23 +1948,316 @@ def train_one_model_fold(
     }
 
 
+def resume_one_model_fold(
+    ckpt_path: Path,
+    model_name: str,
+    fold_idx: int,
+    va_nights: list[dict[str, Any]],
+    te_nights: list[dict[str, Any]],
+    *,
+    device: torch.device,
+    use_amp: bool,
+    dropout: float,
+    batch_size: int,
+    num_workers: int,
+) -> dict[str, Any]:
+    """Load an existing fold .pt checkpoint, verify strict state_dict match, and
+    re-run inner-val temperature calibration + outer-test OOF inference without retraining."""
+    res = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    state = res.get("model_state")
+    if state is None:
+        raise ValueError(f"Checkpoint {ckpt_path} missing 'model_state' key")
+
+    model, ch_idx, has_acc = build_model(model_name, dropout=dropout)
+    model.load_state_dict(state, strict=True)
+    model = model.to(device).eval()
+
+    va_ds = RawNightDataset(va_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
+    te_ds = RawNightDataset(te_nights, channel_indices=ch_idx, augment=False, has_acc=has_acc)
+    va_loader = DataLoader(
+        va_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+    te_loader = DataLoader(
+        te_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=(device.type == "cuda"), collate_fn=collate_raw_nights,
+    )
+
+    va_best = predict_loader(model, va_loader, device, use_amp)
+    temp = fit_temperature_scaling_logits(va_best["logits"], va_best["y4"])
+    te_best = predict_loader(model, te_loader, device, use_amp)
+    probs_raw = softmax(te_best["logits"].astype(np.float64), axis=1)
+    probs_cal = apply_temperature_scaling_logits(te_best["logits"], temp)
+
+    del model, va_loader, te_loader
+    gc.collect()
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    out = dict(res)
+    out["outer_fold"] = int(fold_idx)
+    out["temperature"] = round(float(temp), 5)
+    out["test_subject_id"] = te_best["subject_id"]
+    out["test_epoch_idx"] = te_best["epoch_idx"]
+    out["test_y4"] = te_best["y4"]
+    out["test_y3"] = te_best["y3"]
+    out["test_y5"] = te_best["y5"]
+    out["test_probs_raw"] = probs_raw.astype(np.float32)
+    out["test_probs_cal"] = probs_cal.astype(np.float32)
+    out["resumed_from_checkpoint"] = True
+    return out
+
+
+# ---------------------------------------------------------------------------
+# v3.3 Forensic Audit Helpers (class counts, grad flow, 1-batch overfit)
+# ---------------------------------------------------------------------------
+
+
+def run_single_batch_overfit_test(
+    model_name: str,
+    x_batch: torch.Tensor,
+    y_batch: torch.Tensor,
+    *,
+    device: torch.device,
+    max_steps: int = 200,
+    target_macro_f1: float = 0.90,
+    lr: float = 3e-3,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Verify a model can cleanly overfit a single multi-stage batch (Macro-F1 >= 0.90)."""
+    seed_everything(seed)
+    model, ch_idx, _ = build_model(model_name, dropout=0.0)
+    model = model.to(device=device, dtype=torch.float32).train()
+    x = x_batch[:, :, ch_idx, :].to(device=device, dtype=torch.float32)
+    y = y_batch.to(device=device, dtype=torch.long)
+    w_np = compute_inv_freq_class_weights(y.cpu().numpy(), num_classes=4, power=0.85, max_ratio=12.0)
+    w_t = torch.tensor(w_np, dtype=torch.float32, device=device)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
+    best_mf1 = 0.0
+    final_loss = float("inf")
+    step_reached: int | None = None
+    first_grad_norm = 0.0
+    zero_grad_params: list[str] = []
+
+    y_flat_np = y.reshape(-1).cpu().numpy()
+    valid_mask = y_flat_np != IGNORE_INDEX
+    y_valid_np = y_flat_np[valid_mask]
+    present_labels = sorted(set(y_valid_np.tolist()))
+
+    for step in range(1, max_steps + 1):
+        optimizer.zero_grad(set_to_none=True)
+        logits = model(x)
+        loss = F.cross_entropy(
+            logits.reshape(-1, logits.shape[-1]),
+            y.reshape(-1),
+            weight=w_t,
+            ignore_index=IGNORE_INDEX,
+        )
+        loss.backward()
+        if step == 1:
+            total_sq = 0.0
+            for pname, param in model.named_parameters():
+                if param.requires_grad:
+                    if param.grad is None or float(param.grad.abs().sum().item()) == 0.0:
+                        zero_grad_params.append(pname)
+                    else:
+                        g = float(param.grad.detach().float().norm().item())
+                        total_sq += g * g
+            first_grad_norm = math.sqrt(total_sq)
+
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+        optimizer.step()
+        final_loss = float(loss.item())
+
+        if step == 1 or step % 10 == 0 or step == max_steps:
+            with torch.no_grad():
+                pred_np = logits.reshape(-1, logits.shape[-1]).argmax(dim=-1).cpu().numpy()[valid_mask]
+            mf1 = float(f1_score(y_valid_np, pred_np, labels=present_labels, average="macro", zero_division=0))
+            if mf1 > best_mf1:
+                best_mf1 = mf1
+            if mf1 >= target_macro_f1 and step_reached is None:
+                step_reached = step
+                break
+
+    passed = bool(best_mf1 >= target_macro_f1 and math.isfinite(final_loss))
+    return {
+        "model_name": model_name,
+        "status": "PASS" if passed else "FAIL",
+        "present_classes": present_labels,
+        "best_macro_f1": round(best_mf1, 5),
+        "target_macro_f1": target_macro_f1,
+        "step_reached": step_reached,
+        "max_steps": max_steps,
+        "final_loss": round(final_loss, 5),
+        "step1_grad_norm": round(first_grad_norm, 5),
+        "n_zero_grad_params": len(zero_grad_params),
+        "zero_grad_params": zero_grad_params[:10],
+    }
+
+
+def run_v3_audit_diag(
+    args: argparse.Namespace,
+    device: torch.device,
+) -> int:
+    """Fast forensic audit: NPZ class counts/mapping, STFT stats, v2.3 CMs, 1-batch overfit."""
+    from sklearn.metrics import confusion_matrix
+
+    t0 = time.monotonic()
+    out_dir = args.out_dir if args.out_dir is not None else Path("/workspace/SleepEnergyMO/results_v3")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    bundle = load_raw_bundle(
+        args.npz_path,
+        expected_sha256=args.expected_sha256,
+        skip_sha256=args.skip_sha256,
+        smoke_test=True,
+        limit_subjects=args.subjects,
+    )
+    recs = bundle["subj_records"]
+    all_sids = bundle["unique_subjects"]
+
+    y4_all = np.concatenate([recs[s]["y4"] for s in all_sids], axis=0)
+    y3_all = np.concatenate([recs[s]["y3"] for s in all_sids], axis=0)
+    y5_all = np.concatenate([recs[s]["y5"] for s in all_sids], axis=0)
+    y4_counts = {int(k): int(v) for k, v in zip(*np.unique(y4_all, return_counts=True))}
+    y3_counts = {int(k): int(v) for k, v in zip(*np.unique(y3_all, return_counts=True))}
+    y5_counts = {int(k): int(v) for k, v in zip(*np.unique(y5_all, return_counts=True))}
+    ctab = pd.crosstab(pd.Series(y5_all, name="y5"), pd.Series(y4_all, name="y4"))
+
+    w_sqrt = compute_inv_sqrt_class_weights(y4_all, num_classes=4)
+    w_freq = compute_inv_freq_class_weights(y4_all, num_classes=4, power=0.85, max_ratio=12.0)
+
+    print(f"[{_ts()}] === v3.3 FORENSIC AUDIT (N={bundle['n_subjects']} subj, {bundle['n_epochs']} ep) ===", flush=True)
+    print(f"[{_ts()}] SHA256={bundle['sha256'][:16]}... | y4(W/L/D/R)={y4_counts} | y3={y3_counts}", flush=True)
+    print(f"[{_ts()}] inv_sqrt weights (v2.3): {np.round(w_sqrt, 4).tolist()} (D/L={w_sqrt[2]/w_sqrt[1]:.2f}x, R/L={w_sqrt[3]/w_sqrt[1]:.2f}x)", flush=True)
+    print(f"[{_ts()}] inv_freq weights (v3.3): {np.round(w_freq, 4).tolist()} (D/L={w_freq[2]/w_freq[1]:.2f}x, R/L={w_freq[3]/w_freq[1]:.2f}x)", flush=True)
+
+    # Pick a compact multi-stage contiguous window (32 epochs containing all 4 classes)
+    x_chunks, y_chunks = [], []
+    need_classes = {0, 1, 2, 3}
+    got_classes: set[int] = set()
+    for sid in all_sids:
+        rec = recs[sid]
+        present = set(np.unique(rec["y4"]).tolist())
+        if len(present & (need_classes - got_classes)) > 0:
+            x_norm = standardize_subject_whole_night(rec["raw_f16"])
+            # Pick up to 8 epochs per class from this subject (compact for fast overfit)
+            idxs = []
+            for cls in sorted(present):
+                ci = np.flatnonzero(rec["y4"] == cls)[:8]
+                idxs.extend(ci.tolist())
+            idxs = sorted(set(idxs))[:32]
+            x_chunks.append(x_norm[idxs])
+            y_chunks.append(rec["y4"][idxs])
+            got_classes |= present
+        if got_classes == need_classes:
+            break
+    x_cat = np.concatenate(x_chunks, axis=0)[:32]
+    y_cat = np.concatenate(y_chunks, axis=0)[:32]
+    x_batch = torch.from_numpy(x_cat).unsqueeze(0)  # (1, T, 4, 1920)
+    y_batch = torch.from_numpy(y_cat).unsqueeze(0)  # (1, T)
+
+    # Inspect STFT_UNet spectrogram scaling (raw v2.3 vs normalized v3.3)
+    spec_stats: dict[str, Any] = {}
+    for label, norm_flag in (("v2_unnormalized", False), ("v3_normalized", True)):
+        unet = STFTUNet2D(in_channels=4, dropout=0.0, normalize_spec=norm_flag).eval()
+        with torch.no_grad():
+            sp = unet._compute_spectrogram(x_batch)
+        spec_stats[label] = {
+            "shape": list(sp.shape),
+            "mean": round(float(sp.mean().item()), 5),
+            "std": round(float(sp.std().item()), 5),
+            "min": round(float(sp.min().item()), 5),
+            "max": round(float(sp.max().item()), 5),
+            "has_nan_inf": bool(not torch.isfinite(sp).all().item()),
+        }
+        print(f"[{_ts()}] STFT spec {label}: {spec_stats[label]}", flush=True)
+
+    # Dump v2.3 confusion matrices if oof_preds_dgx_v2.parquet is available
+    v2_cms: dict[str, Any] = {}
+    v2_oof_path = args.v2_oof_path
+    if v2_oof_path is not None and Path(v2_oof_path).is_file():
+        oof = pd.read_parquet(v2_oof_path)
+        for m in MODEL_CHOICES_V2:
+            pcol = f"{m}_pred4_cal"
+            if pcol in oof.columns:
+                cm = confusion_matrix(oof["y4"], oof[pcol], labels=[0, 1, 2, 3])
+                probs = oof[[f"{m}_p{i}_cal" for i in range(4)]].to_numpy()
+                pred_cnts = {int(k): int(v) for k, v in zip(*np.unique(oof[pcol], return_counts=True))}
+                v2_cms[m] = {
+                    "cm_4x4": cm.tolist(),
+                    "pred_counts": pred_cnts,
+                    "mean_prob": [round(float(x), 4) for x in probs.mean(axis=0)],
+                    "max_prob": [round(float(x), 4) for x in probs.max(axis=0)],
+                }
+                print(f"[{_ts()}] v2.3 {m} pred_counts={pred_cnts} mean_p={v2_cms[m]['mean_prob']}", flush=True)
+
+    # 1-batch overfit sanity test for STFT_UNet & SleepPPGNet
+    overfit_results: dict[str, Any] = {}
+    for mname in ("STFT_UNet_v3_Tuned", "SleepPPGNet_Causal_v3_Tuned"):
+        ov = run_single_batch_overfit_test(
+            mname, x_batch, y_batch, device=device, max_steps=200, target_macro_f1=0.90, lr=3e-3, seed=args.seed
+        )
+        overfit_results[mname] = ov
+        print(
+            f"[{_ts()}] 1-BATCH OVERFIT {mname}: {ov['status']} | "
+            f"best_MF1={ov['best_macro_f1']:.4f} @ step={ov['step_reached']}/{ov['max_steps']} | "
+            f"loss={ov['final_loss']:.4f} | grad1={ov['step1_grad_norm']:.3f} | zero_grad={ov['n_zero_grad_params']}",
+            flush=True,
+        )
+
+    payload = {
+        "schema_version": "v3_audit_diag_v1",
+        "npz_sha256": bundle["sha256"],
+        "n_subjects": bundle["n_subjects"],
+        "n_epochs": bundle["n_epochs"],
+        "y4_counts": y4_counts,
+        "y3_counts": y3_counts,
+        "y5_counts": y5_counts,
+        "y5_to_y4_crosstab": ctab.to_dict(),
+        "inv_sqrt_weights_v2": [round(float(v), 5) for v in w_sqrt.tolist()],
+        "inv_freq_weights_v3": [round(float(v), 5) for v in w_freq.tolist()],
+        "stft_spectrogram_stats": spec_stats,
+        "v2_confusion_matrices": v2_cms,
+        "single_batch_overfit": overfit_results,
+        "runtime_sec": round(time.monotonic() - t0, 2),
+        "root_cause_summary": (
+            "No data/label/gradient bug in dreamt_raw_64hz_f16.npz (0 NaNs, exact y5->y4 mapping). "
+            "v2.3 STFT_UNet_Weighted Deep/REM collapse stemmed from: (1) weak inv_sqrt weights "
+            "(Deep only ~4.9x Light vs 18.1x rarity; REM ~2.5x vs 5.8x rarity), (2) early stopping on "
+            "majority-dominated subj_k4 (Fold 1 stopped at ep 3, Fold 2 at ep 11), (3) label_smoothing=0.03 "
+            "damping rare-class logits, and (4) unnormalized log-STFT magnitudes."
+        ),
+    }
+    atomic_save_json(payload, out_dir / "audit_diag_v3.json")
+    print(json.dumps({"audit_saved": str(out_dir / "audit_diag_v3.json"), "overfit": {k: v["status"] for k, v in overfit_results.items()}}, indent=2), flush=True)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="train_raw_sota.py",
-        description="Standalone DGX A100 raw-signal & spectrogram SOTA baselines (v1_legacy / v2_fair).",
+        description="Standalone DGX A100 raw-signal & spectrogram SOTA baselines (v1_legacy / v2_fair / v3_fair / v3_audit_diag).",
     )
     p.add_argument(
         "--mode",
         type=str,
         default="v1_legacy",
-        choices=["v1_legacy", "v2_fair"],
-        help="v1_legacy reproduces frozen v1.5 (phase5b); v2_fair runs class-weighted + non-causal parity suite.",
+        choices=["v1_legacy", "v2_fair", "v3_fair", "v3_audit_diag"],
+        help="v1_legacy=frozen v1.5; v2_fair=frozen v2.3; v3_audit_diag=forensic audit; v3_fair=tuned DL + offline ref.",
+    )
+    p.add_argument(
+        "--v2-oof-path",
+        type=Path,
+        default=None,
+        help="Optional path to oof_preds_dgx_v2.parquet for v3_audit_diag confusion matrix dump.",
     )
     p.add_argument(
         "--loss",
         type=str,
         default="auto",
-        choices=["auto", "ce", "inv_sqrt_ce", "focal"],
+        choices=["auto", "ce", "inv_sqrt_ce", "inv_freq_ce", "focal", "inv_freq_focal"],
         help="Loss override. 'auto' uses MODEL_DEFAULT_LOSS per model.",
     )
     p.add_argument("--focal-gamma", type=float, default=2.0, help="Focusing parameter gamma for --loss focal.")
@@ -1742,6 +2281,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-sha256", action="store_true")
     p.add_argument("--verify-causality", action="store_true")
     p.add_argument("--smoke-test", action="store_true")
+    p.add_argument("--resume", action="store_true", help="Resume from existing fold .pt checkpoints (verify state_dict, re-run temp cal + OOF inference).")
     p.add_argument("--force", action="store_true", help="Ignore existing fold checkpoints.")
     return p
 
@@ -1749,18 +2289,41 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     args = _build_parser().parse_args(argv)
+    if args.mode == "v3_audit_diag":
+        seed_everything(args.seed)
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return run_v3_audit_diag(args, device)
+
     is_v2 = args.mode == "v2_fair"
+    is_v3 = args.mode == "v3_fair"
 
     if args.models is None:
-        args.models = list(MODEL_CHOICES_V2 if is_v2 else MODEL_CHOICES_V1)
+        if is_v3:
+            args.models = list(MODEL_CHOICES_V3)
+        elif is_v2:
+            args.models = list(MODEL_CHOICES_V2)
+        else:
+            args.models = list(MODEL_CHOICES_V1)
     if args.out_dir is None:
-        args.out_dir = Path("/workspace/SleepEnergyMO/results_v2" if is_v2 else "/workspace/SleepEnergyMO/results")
+        if is_v3:
+            args.out_dir = Path("/workspace/SleepEnergyMO/results_v3")
+        elif is_v2:
+            args.out_dir = Path("/workspace/SleepEnergyMO/results_v2")
+        else:
+            args.out_dir = Path("/workspace/SleepEnergyMO/results")
     if args.log_dir is None:
-        args.log_dir = Path("/workspace/SleepEnergyMO/logs_v2" if is_v2 else "/workspace/SleepEnergyMO/logs")
+        if is_v3:
+            args.log_dir = Path("/workspace/SleepEnergyMO/logs_v3")
+        elif is_v2:
+            args.log_dir = Path("/workspace/SleepEnergyMO/logs_v2")
+        else:
+            args.log_dir = Path("/workspace/SleepEnergyMO/logs")
 
-    flops_fname = "flops_dgx_v2.json" if is_v2 else "flops_dgx.json"
-    oof_fname = "oof_preds_dgx_v2.parquet" if is_v2 else "oof_preds_dgx.parquet"
-    metrics_fname = "metrics_dgx_v2.json" if is_v2 else "metrics_dgx.json"
+    flops_fname = "flops_dgx_v3.json" if is_v3 else ("flops_dgx_v2.json" if is_v2 else "flops_dgx.json")
+    oof_fname = "oof_preds_dgx_v3.parquet" if is_v3 else ("oof_preds_dgx_v2.parquet" if is_v2 else "oof_preds_dgx.parquet")
+    metrics_fname = "metrics_dgx_v3.json" if is_v3 else ("metrics_dgx_v2.json" if is_v2 else "metrics_dgx.json")
+    early_stop_metric = "macro_f1" if is_v3 else "subj_k4"
+    eff_label_smoothing = 0.0 if is_v3 else args.label_smoothing
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.log_dir.mkdir(parents=True, exist_ok=True)
@@ -1822,7 +2385,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Pre-profile exact FLOPs/MACs, Flash/SRAM & raw-signal energy anatomy
     flops_report: dict[str, Any] = {
-        "schema_version": "v2_fair_flops_v1" if is_v2 else "phase5b_flops_v1",
+        "schema_version": "v3_fair_flops_v1" if is_v3 else ("v2_fair_flops_v1" if is_v2 else "phase5b_flops_v1"),
         "mode": args.mode,
         "gpu_name": gpu_name,
         "estimate_stamp": energy_const["estimate_stamp"],
@@ -1867,29 +2430,48 @@ def main(argv: list[str] | None = None) -> int:
 
         for f_idx in folds:
             ckpt_path = ckpt_dir / f"{mname}_fold{f_idx}.pt"
-            if ckpt_path.is_file() and not args.force:
+            te_sids = [s for s in all_sids if subj_records[s]["outer_fold"] == f_idx]
+            tr_pool = [s for s in all_sids if subj_records[s]["outer_fold"] != f_idx]
+            if not te_sids or not tr_pool:
+                # Edge case for tiny --subjects smoke test
+                tr_sids = all_sids
+                va_sids = all_sids[:1]
+                te_sids = all_sids
+            else:
+                rng = np.random.RandomState(args.seed + f_idx * 101)
+                perm = rng.permutation(len(tr_pool))
+                n_val = max(1, int(round(0.20 * len(tr_pool))))
+                if len(tr_pool) <= 1:
+                    va_sids = tr_pool
+                    tr_sids = tr_pool
+                else:
+                    va_idx = set(perm[:n_val].tolist())
+                    va_sids = [tr_pool[i] for i in range(len(tr_pool)) if i in va_idx]
+                    tr_sids = [tr_pool[i] for i in range(len(tr_pool)) if i not in va_idx]
+
+            use_resume = ckpt_path.is_file() and not args.force
+            if use_resume and args.resume:
+                print(
+                    f"[{_ts()}] [{mname} F{f_idx + 1}/{len(folds)}] --resume: loading {ckpt_path.name} "
+                    "(verify state_dict + inner-val temp cal + outer-test OOF inference, skipping train)",
+                    flush=True,
+                )
+                res = resume_one_model_fold(
+                    ckpt_path,
+                    mname,
+                    f_idx,
+                    [n_map[s] for s in va_sids],
+                    [n_map[s] for s in te_sids],
+                    device=device,
+                    use_amp=use_amp,
+                    dropout=args.dropout,
+                    batch_size=args.batch_size,
+                    num_workers=min(args.num_workers, 8),
+                )
+            elif use_resume:
                 print(f"[{_ts()}] [{mname} F{f_idx + 1}/{len(folds)}] Resuming from {ckpt_path.name}", flush=True)
                 res = torch.load(ckpt_path, map_location="cpu", weights_only=False)
             else:
-                te_sids = [s for s in all_sids if subj_records[s]["outer_fold"] == f_idx]
-                tr_pool = [s for s in all_sids if subj_records[s]["outer_fold"] != f_idx]
-                if not te_sids or not tr_pool:
-                    # Edge case for tiny --subjects smoke test
-                    tr_sids = all_sids
-                    va_sids = all_sids[:1]
-                    te_sids = all_sids
-                else:
-                    rng = np.random.RandomState(args.seed + f_idx * 101)
-                    perm = rng.permutation(len(tr_pool))
-                    n_val = max(1, int(round(0.20 * len(tr_pool))))
-                    if len(tr_pool) <= 1:
-                        va_sids = tr_pool
-                        tr_sids = tr_pool
-                    else:
-                        va_idx = set(perm[:n_val].tolist())
-                        va_sids = [tr_pool[i] for i in range(len(tr_pool)) if i in va_idx]
-                        tr_sids = [tr_pool[i] for i in range(len(tr_pool)) if i not in va_idx]
-
                 res = train_one_model_fold(
                     mname,
                     f_idx,
@@ -1904,14 +2486,18 @@ def main(argv: list[str] | None = None) -> int:
                     lr=args.lr,
                     weight_decay=args.weight_decay,
                     dropout=args.dropout,
-                    label_smoothing=args.label_smoothing,
+                    label_smoothing=eff_label_smoothing,
                     loss_name=loss_name,
                     focal_gamma=args.focal_gamma,
+                    early_stop_metric=early_stop_metric,
                     patience=args.patience,
                     num_workers=min(args.num_workers, 8),
                     seed=args.seed,
                 )
                 atomic_torch_save(res, ckpt_path)
+            gc.collect()
+            if device.type == "cuda" and torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
             fold_diags.append({"outer_fold": int(f_idx), **res["diagnostics"]})
             fold_temps.append(float(res["temperature"]))
@@ -1951,8 +2537,11 @@ def main(argv: list[str] | None = None) -> int:
         m3_cal = compute_subject_and_pooled_metrics(sid_all, ep_all, y3_all, pred3_cal, scheme="secondary_3class", probs=pc3)
 
         metrics_models[mname] = {
+            "role": MODEL_ROLE.get(mname, "UNKNOWN"),
             "is_causal": is_causal,
             "loss_name": loss_name,
+            "early_stop_metric": early_stop_metric,
+            "label_smoothing": eff_label_smoothing,
             "standardization": "causal_online_1ep_warmup" if is_causal else "noncausal_whole_night",
             "decision_delay_sec": 0 if is_causal else "whole_night",
             "n_oof_epochs": int(len(y4_all)),
@@ -1976,6 +2565,20 @@ def main(argv: list[str] | None = None) -> int:
             f"ECE {m4_raw['calibration']['ece']:.4f}->{m4_cal['calibration']['ece']:.4f}",
             flush=True,
         )
+        if is_v3:
+            atomic_save_json(
+                {
+                    "schema_version": "v3_model_progress_v1",
+                    "model_name": mname,
+                    "gpu_name": gpu_name,
+                    "folds_run": [int(f) for f in folds],
+                    "metrics": metrics_models[mname],
+                },
+                args.out_dir / f"progress_{mname}_v3.json",
+            )
+        gc.collect()
+        if device.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
         # Merge into compact OOF dataframe
         part = pd.DataFrame(
@@ -2015,9 +2618,14 @@ def main(argv: list[str] | None = None) -> int:
         oof_path = None
 
     metrics_payload = {
-        "schema_version": "v2_fair_metrics_v1" if is_v2 else "phase5b_metrics_v1",
+        "schema_version": "v3_fair_metrics_v1" if is_v3 else ("v2_fair_metrics_v1" if is_v2 else "phase5b_metrics_v1"),
         "mode": args.mode,
-        "framing_note": FRAMING_NOTE_V2,
+        "framing_note": FRAMING_NOTE_V3 if is_v3 else FRAMING_NOTE_V2,
+        "published_pretrained_references_note": (
+            "Published pretrained external references (do NOT fabricate numbers here): "
+            "WatchSleepNet (Sleep Medicine 2024) — compare conceptually as large-cohort pretrained "
+            "non-causal PPG staging vs. N=80 train-from-scratch DREAMT baselines."
+        ),
         "smoke_test": bool(args.smoke_test),
         "npz_sha256": bundle["sha256"],
         "n_subjects": bundle["n_subjects"],

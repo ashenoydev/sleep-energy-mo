@@ -4,6 +4,18 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [3.3.0] - 2027-01-01 — DGX A100 DL Forensic Audit, Tuned Fair Parity & BiGRU Offline Reference ([`RFC-v3.3`](docs/rfcs/RFC-v3.3-dl-sanity-audit-and-offline-reference.md))
+Verified 5-fold run on **`NVIDIA A100-SXM4-40GB`** (`3,634.43 s`, peak VRAM `6,956.45 MB`, `OUTPUT_DIR/dl_baselines_v3/{audit_diag_v3.json,flops_dgx_v3.json,metrics_dgx_v3.json,oof_preds_dgx_v3.parquet}` = `80,189` ep / `100` subj / `0` nulls / `0` `.pt` in `Light_Outputs/`; **Zero MESA Touched**; `91/91` pytest).
+- **Added**: `dgx_bundle/run_dgx_v3.sh`, `tests/test_dgx_v3_audit.py` (`+7` tests, `91/91` passing), `pull_results_v3`/`mirror_light_v3` in `dgx_sync.sh`, `--mode v3_audit_diag`, `--mode v3_fair`, `--resume` strict checkpoint reload, `inv_freq_focal` (`power=0.85, max_ratio=12.0, gamma=2.0`), per-night log-STFT normalization, and `BiGRU_MultiScale_ResNet_Offline` (`OFFLINE_REF / MCU_FAIL`).
+- **Forensic Audit (0 data/label/grad bugs)**: 1-batch overfit reached **`MF1=1.0000 @ step 10/200`** (`zero_grad=0`) for both `STFT_UNet` and `SleepPPGNet`. Pinned `v2.3` Deep/REM collapse to 4 causes: weak `inv_sqrt` weights (`D/L=4.25×` vs `18.1×` rarity), majority-dominated `subj_k4` early stopping (Fold 1 ep 3, Fold 2 ep 11), `label_smoothing=0.03`, and unnormalized log-STFT.
+- **Fixed**: `BiGRU_MultiScale_ResNet_Offline` `>39.39 GiB` OOM on `bsz=16, T=1200` via `GroupNorm` chunked gradient checkpointing (`enc_chunk_size=128`, `use_reentrant=False`) + `gc.collect()`/`empty_cache()` + `expandable_segments:True` (local RTX 4070S peak **`1,205.37 MB`**, A100 peak **`6,956.45 MB`**).
+- **Verified Results vs. `v2.3`**:
+  - `STFT_UNet_v3_Tuned`: `MF1` **`0.38461`** (`+0.04207`), `D/R F1` **`0.154/0.228`** (vs `0.000/0.007`), `3c MF1` `0.49125`, `κ₄` `0.22179` (`-0.08842`), `TST` `57.23m`, `ECE` `0.07100`.
+  - `SleepPPGNet_Causal_v3_Tuned` (`Δ=0.0`): `MF1` **`0.38915`** (`+0.03409`), `D/R F1` **`0.098/0.285`** (vs `0.009/0.047`), `3c MF1` `0.51059`, `κ₄` `0.23998` (`-0.07137`), `TST` `53.95m`, `ECE` **`0.08216`** (`-0.03157`).
+  - `BiGRU_MultiScale_ResNet_Offline` (`OFFLINE_REF`, `140.182 mJ/ep`, nRF/Apollo4 FAIL): `MF1` **`0.42878`**, `D/R F1` **`0.224/0.309`**, `3c κ₃/MF1` `0.33542/0.53724`, `κ₄` `0.26977`, `TST` `55.10m`, `ECE` `0.05433`.
+
+---
+
 ## [3.2.0] - 2027-01-01 — SQI-Aware Bounded Dwell (`A11b_v3_sqi`), Burst-Dropout Suite, Paired Verdict & Optical Value Audit ([`RFC-v3.2`](docs/rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md))
 Full 100-subject / 5-fold / `80,189`-epoch `--stage v3_cascade_robust` completed (`330.84 s`, `OUTPUT_DIR/v3_cascade_robust/v32_summary.json`; **Zero MESA Touched**; `n_boot=5,000`).
 - **Added**: `src/cascade/v3_sqi_dwell.py`, `tests/test_v32_sqi_dwell.py` (`+6` tests, `84/84` passing), `--stage v3_cascade_robust` in `main.py`.
