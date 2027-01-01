@@ -26,8 +26,8 @@
   - Interactions (`v2_dwell − T2`): `Sex×Method` `perm_p=0.5001` (`55F/45M`), `OSA×Method` `perm_p=0.7309` (`26 <5 vs 25 >=30`).
   - All 8 PNG+PDF figs & 8 `.tex` tables verified (`0` NaNs, Visual QA PASS); `7` `[VERIFY_DOI_BEFORE_SUBMIT]` items in [`related_work.md`](related_work.md).
 
-## `v3.1`–`v3.4` Hardening Track (Next — Zero MESA Touched)
-- [`RFC-v3.1`](rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md): Reconcile `64/32/25 Hz` extractor & all-5-fold `soa_int16` quantization.
+## `v3.1`–`v3.4` Hardening Track (Active — Zero MESA Touched)
+- **`v3.1` (`IMPLEMENTED (v3.1.0)`, [`RFC-v3.1`](rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md), `752s`, `OUTPUT_DIR/v3_reconcile/`):** 64 Hz parity `T2 0.33703` (`Δ=-0.00054`) & `A11b 0.32405` (`Δ=+0.00016`); bug-fixed 25 Hz `A11b_v2_dwell` **`0.32503`** vs `A10c B=6` `0.30594` (Cons `-19%`: `43.80 mJ/ep`, watch `47.5/45.9/44.5` nt | Lin `-54.6%` opt: `25.84 mJ/ep`, watch `80.5/76.1/72.2` nt, sleep-only 8h); all-5-fold `soa_int16` T2 **`99.80±0.16%`** (`dK=-0.00074`, `dECE=0.00090`, Fl `355,754±91 B`, SRAM `31,506±67 B`, static worst-case lat `14.96/9.98 ms`); nested `D_min` `{20:1,40:0,60:4}` (`Δ=-0.00631` vs fixed `40`).
 - [`RFC-v3.2`](rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md): `A11b_v3_sqi` bounded dwell, burst-dropout CVaR & optical-value audit.
 - [`RFC-v3.3`](rfcs/RFC-v3.3-dl-sanity-audit-and-offline-reference.md): `dgx_bundle` overfit/sanity audit & non-causal offline reference.
 - [`RFC-v3.4`](rfcs/RFC-v3.4-stats-precision-citations-and-v3-freeze.md): Stats precision, `7/7` DOIs, `v3.4.0` freeze + `A11b_v3_sqi` vs `A10c` lock.
