@@ -4,6 +4,17 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [3.2.0] - 2027-01-01 — SQI-Aware Bounded Dwell (`A11b_v3_sqi`), Burst-Dropout Suite, Paired Verdict & Optical Value Audit ([`RFC-v3.2`](docs/rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md))
+Full 100-subject / 5-fold / `80,189`-epoch `--stage v3_cascade_robust` completed (`330.84 s`, `OUTPUT_DIR/v3_cascade_robust/v32_summary.json`; **Zero MESA Touched**; `n_boot=5,000`).
+- **Added**: `src/cascade/v3_sqi_dwell.py`, `tests/test_v32_sqi_dwell.py` (`+6` tests, `84/84` passing), `--stage v3_cascade_robust` in `main.py`.
+- **Clean 64 Hz Parity & Energy**: `A11b_v3_sqi` pooled κ₄ **`0.32408`** (`MF1=0.44042`, `REM=0.2783`, **`50.255 mJ/ep`**, `61.52%` duty, `3.15` early releases/nt) vs `A11b_v2_dwell` `0.32405` (`53.373 mJ/ep`, `-3.186 mJ/ep`, `p<1e-6`) vs `A10c B=6` `0.31908` (`53.732 mJ/ep`, `-3.651 mJ/ep`, `p=0.0226`).
+- **Expanded Stress Suite (`5/10/20%`, N=100)**: Under `20%` contiguous burst PPG dropout (5–15 min), `A11b_v3_sqi` halves mean `Δκ₄` vs `A10c` (`-0.01615` vs `-0.03364`, paired `+0.01749`, `p=0.0058`) and matches `CVaR-10%` (`-0.13527` vs `-0.13664`, `+0.01160` better than `v2_dwell` `-0.14688`). Honest negative: fixed schedules resist i.i.d. dropout better (`periodic_B60 -0.063 / A10c -0.081` vs `v3_sqi -0.225` at `20%`).
+- **25 Hz Reconciled Dropout Check**: Under `20%` burst dropout at `25 Hz`, `A11b_v3_sqi` reaches `κ₄=0.30807` (`Δκ₄=-0.01252`) while automatically shedding duty `61.73% → 50.90%` (`34.80 mJ` cons / `20.79 mJ` lin).
+- **Formal Paired Verdict (Honest Near-Tie)**: Clean `64 Hz` `A11b_v3_sqi` vs `A10c` does NOT separate on subject `κ₄` (`+0.00432`, 95% CI `[-0.00707,+0.01613]`, `p=0.5315`) or `REM F1` (`-0.00119`, `p=0.8545`); energy (`-3.651 mJ/ep`, `p=0.0226`) & burst-dropout `Δκ₄` (`+0.01749`, `p=0.0058`) favor `A11b_v3_sqi`. MESA `v4.2` reserved as decisive cross-cohort test.
+- **Stratified Optical Value**: Optical REM F1 gain (`v3_sqi − T0`) is >2× larger in `mid/high` SQI tertiles (`+0.1770/+0.1871`, `p≤0.0002`) vs `low_sqi` (`+0.0835`, `p=0.0087`), and largest in moderate OSA (`15–30`: `+0.2040`, `p=0.0007`).
+
+---
+
 ## [3.1.0] - 2027-01-01 — 64 Hz Pipeline Reconciliation, Dual-Power 25 Hz Sweep, All-5-Fold INT16 Quant & Nested `D_min` Audit ([`RFC-v3.1`](docs/rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md))
 Full 100-subject / 5-fold / `80,189`-epoch `--stage v3_reconcile` completed (`751.98 s` bug-fixed rerun, `OUTPUT_DIR/v3_reconcile/`; **Zero MESA Touched**; `PPK2 PENDING`).
 - **Added**: `src/energy/v3_reconcile.py`, `tests/test_v31_reconcile.py` (`+6` tests, `78/78` passing), `--stage v3_reconcile` in `main.py`, explicit `static worst-case cycle estimate` latency labels + `500 ms` deadline justification in `src/energy/c_export.py`.

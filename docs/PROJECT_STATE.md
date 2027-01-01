@@ -28,7 +28,7 @@
 
 ## `v3.1`–`v3.4` Hardening Track (Active — Zero MESA Touched)
 - **`v3.1` (`IMPLEMENTED (v3.1.0)`, [`RFC-v3.1`](rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md), `752s`, `OUTPUT_DIR/v3_reconcile/`):** 64 Hz parity `T2 0.33703` (`Δ=-0.00054`) & `A11b 0.32405` (`Δ=+0.00016`); bug-fixed 25 Hz `A11b_v2_dwell` **`0.32503`** vs `A10c B=6` `0.30594` (Cons `-19%`: `43.80 mJ/ep`, watch `47.5/45.9/44.5` nt | Lin `-54.6%` opt: `25.84 mJ/ep`, watch `80.5/76.1/72.2` nt, sleep-only 8h); all-5-fold `soa_int16` T2 **`99.80±0.16%`** (`dK=-0.00074`, `dECE=0.00090`, Fl `355,754±91 B`, SRAM `31,506±67 B`, static worst-case lat `14.96/9.98 ms`); nested `D_min` `{20:1,40:0,60:4}` (`Δ=-0.00631` vs fixed `40`).
-- [`RFC-v3.2`](rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md): `A11b_v3_sqi` bounded dwell, burst-dropout CVaR & optical-value audit.
+- **`v3.2` (`IMPLEMENTED (v3.2.0)`, [`RFC-v3.2`](rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md), `331s`, `OUTPUT_DIR/v3_cascade_robust/`, `84/84` pytest):** `A11b_v3_sqi` clean κ₄=`0.32408` (**`50.26 mJ/ep`**, `-3.65 mJ/ep` vs `A10c` `p=0.0226`); honest clean `k4` near-tie vs `A10c` (`+0.00432`, `p=0.5315`); `20%` burst dropout `dK=-0.01615` vs `A10c` `-0.03364` (`p=0.0058`), `CVaR=-0.13527` (`+0.0116` vs `v2_dwell`); `25 Hz` burst `20%` `0.30807` @ `50.9%` duty; SQI-tertile optical REM gain `mid/high` `+0.177/+0.187` vs `low` `+0.084`.
 - [`RFC-v3.3`](rfcs/RFC-v3.3-dl-sanity-audit-and-offline-reference.md): `dgx_bundle` overfit/sanity audit & non-causal offline reference.
 - [`RFC-v3.4`](rfcs/RFC-v3.4-stats-precision-citations-and-v3-freeze.md): Stats precision, `7/7` DOIs, `v3.4.0` freeze + `A11b_v3_sqi` vs `A10c` lock.
 

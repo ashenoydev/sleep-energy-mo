@@ -22,6 +22,7 @@ STAGES = (
     "c_export",
     "hw_sweep",
     "v3_reconcile",
+    "v3_cascade_robust",
     "dl_local",
     "report",
     "mesa_audit",
@@ -409,6 +410,27 @@ def main(argv: list[str] | None = None) -> int:
             folds_limit=args.folds if args.folds is not None else (1 if args.smoke_test else None),
         )
         print("=== v3_reconcile Summary ===")
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.stage == "v3_cascade_robust":
+        import json
+
+        from src.cascade.v3_sqi_dwell import run_v3_cascade_robust_stage
+
+        summary = run_v3_cascade_robust_stage(
+            cfg,
+            code_dir=paths.code_dir,
+            output_dir=out_dir,
+            data_dir=data_dir,
+            scratch_dir=scratch_dir,
+            dreamt_dir=paths.dreamt_dir,
+            max_workers=paths.max_workers,
+            smoke_test=args.smoke_test,
+            limit_subjects=args.subjects,
+            folds_limit=args.folds if args.folds is not None else (1 if args.smoke_test else None),
+        )
+        print("=== v3_cascade_robust Summary ===")
         print(json.dumps(summary, indent=2))
         return 0
 

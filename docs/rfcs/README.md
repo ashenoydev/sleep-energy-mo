@@ -28,7 +28,7 @@ Every minor version (`v1.x`, `v2.x`, `v3.x`, `v4.x`, …) requires a full 8-sect
 | RFC | Title | Version | Target Branch / Tag | Status |
 |---|---|---|---|---|
 | [`RFC-v3.1`](RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md) | 64 Hz Pipeline Reconciliation, 25 Hz Causal Consistency, and All-5-Fold Quantization | `v3.1` | `feat/v3.1-reconcile-25hz-and-quant` | `IMPLEMENTED (v3.1.0)` |
-| [`RFC-v3.2`](RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md) | SQI-Aware Bounded Dwell, Burst-Dropout Robustness, and Optical Value Audit | `v3.2` | `feat/v3.2-sqi-bounded-dwell` | `PLANNED` |
+| [`RFC-v3.2`](RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md) | SQI-Aware Bounded Dwell, Burst-Dropout Robustness, and Optical Value Audit | `v3.2` | `feat/v3.2-sqi-dwell-and-optical-value` | `IMPLEMENTED (v3.2.0)` |
 | [`RFC-v3.3`](RFC-v3.3-dl-sanity-audit-and-offline-reference.md) | DGX Deep Learning Sanity Audit and Strong Offline Reference | `v3.3` | `exp/v3.3-dl-sanity-audit` | `PLANNED` |
 | [`RFC-v3.4`](RFC-v3.4-stats-precision-citations-and-v3-freeze.md) | Statistical Precision, Citation Verification, Artifact Refresh, and Version 3 Freeze (`v3.4.0`) | `v3.4` | `feat/v3.4-stats-and-v3-freeze` (`v3.4.0`) | `PLANNED` |
 
