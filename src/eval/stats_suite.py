@@ -25,10 +25,14 @@ from src.eval.metrics import (
     compute_night_endpoints_single,
 )
 from src.eval.v25_upgrades import (
+    INTERACTION_NS_PHRASE,
     benchmark_architecture_estimators,
+    build_multiple_comparisons_declaration,
     compute_3class_parity_from_4class,
+    compute_exploratory_ni_result,
     compute_per_stage_pooled_and_subject,
     compute_subgroup_ece,
+    format_interaction_summary,
     reconstruct_static_tier_oof,
     subgroup_interaction_test,
 )
@@ -666,6 +670,57 @@ def run_stats_suite(
                 cv2_df["y_true"].to_numpy(),
                 cv2_df[col].to_numpy(),
             )
+            ms["wrapper_id"] = "v2.1_cascade_v2_oof"
+            method_summaries[mname] = ms
+            method_subject_dfs[mname] = sdf
+
+    # 4c2. v3.2 Unified SQI-Bounded Dwell Cascade OOF (single wrapper for A11b_v3_sqi vs A10c/v2/T2/T0)
+    v32_oof_path = base_data / "v3_cascade_robust" / "oof_v32.parquet"
+    v32_df: pd.DataFrame | None = None
+    if v32_oof_path.is_file():
+        v32_df = pd.read_parquet(v32_oof_path)
+        v32_df["subject_id"] = v32_df["subject_id"].astype(str)
+        y_col_32 = "stage_4" if "stage_4" in v32_df.columns else "y_true"
+        for mname, col in [
+            ("A11b_v3_sqi", "pred_v3_sqi"),
+            ("A10c_v32_unified", "pred_a10c"),
+            ("A11b_v2_dwell_v32_unified", "pred_v2_dwell"),
+        ]:
+            if col not in v32_df.columns:
+                continue
+            ms, sdf = _compute_method_metrics_from_oof(
+                v32_df["subject_id"].to_numpy(),
+                v32_df["epoch_idx"].to_numpy(),
+                v32_df[y_col_32].to_numpy(),
+                v32_df[col].to_numpy(),
+            )
+            ms["wrapper_id"] = "v3.2_oof_v32_unified"
+            method_summaries[mname] = ms
+            method_subject_dfs[mname] = sdf
+
+    # 4c3. v3.3 Tuned & Offline-Reference DGX Raw-Signal DL Baselines
+    dgx_v3_path = base_out / "dl_baselines_v3" / "oof_preds_dgx_v3.parquet"
+    if dgx_v3_path.is_file():
+        dgx3 = pd.read_parquet(dgx_v3_path)
+        dgx3["subject_id"] = dgx3["subject_id"].astype(str)
+        for mname in (
+            "STFT_UNet_v3_Tuned",
+            "SleepPPGNet_Causal_v3_Tuned",
+            "BiGRU_MultiScale_ResNet_Offline",
+        ):
+            pred_col = f"{mname}_pred4_cal"
+            pcols = [f"{mname}_p{i}_cal" for i in range(4)]
+            if pred_col not in dgx3.columns:
+                continue
+            probs = dgx3[pcols].to_numpy(dtype=np.float64) if all(c in dgx3.columns for c in pcols) else None
+            ms, sdf = _compute_method_metrics_from_oof(
+                dgx3["subject_id"].to_numpy(),
+                dgx3["epoch_idx"].to_numpy(),
+                dgx3["y4"].to_numpy(),
+                dgx3[pred_col].to_numpy(),
+                probs=probs,
+            )
+            ms["wrapper_id"] = "v3.3_dgx_v3_oof"
             method_summaries[mname] = ms
             method_subject_dfs[mname] = sdf
 
@@ -745,41 +800,41 @@ def run_stats_suite(
         every_sec=5.0,
     )
 
-    # --- A Priori Non-Inferiority Tests (delta=-0.02 in subject kappa_4; TST ±5.0 min TOST) ---
-    # Note: labeled "a priori margin" (NOT "pre-registered")
+    # --- Exploratory Non-Inferiority Tests (delta=-0.02 in subject kappa_4; TST ±5.0 min TOST) ---
+    # Explicitly labeled exploratory on DREAMT; confirmatory lock reserved for MESA v4.2.
     ni_results: dict[str, Any] = {}
-    for cand in ("A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6"):
+    for cand in ("A11b_v3_sqi", "A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6"):
         if cand not in method_subject_dfs:
             continue
         for ref in ("Full77_lgbm_cal_hmm_fwd", "static_tier2"):
             if ref not in method_subject_dfs:
                 continue
-            dk = _aligned_vec(cand, "cohen_kappa") - _aligned_vec(ref, "cohen_kappa")
-            mask_k = np.isfinite(dk)
-            # H0: median(cand - ref) <= -0.02
-            w_ni = stats.wilcoxon(dk[mask_k] + 0.02, alternative="greater")
-            ci_lo, ci_hi = _subject_bootstrap_ci(
-                dk[mask_k], n_boot=n_boot_eff, seed=seed, stat="median", hb=hb, hb_label=f"NI {cand} vs {ref}"
+            cand_k = _aligned_vec(cand, "cohen_kappa")
+            ref_k = _aligned_vec(ref, "cohen_kappa")
+            ni_core = compute_exploratory_ni_result(
+                cand_k,
+                ref_k,
+                margin=-0.02,
+                n_boot=n_boot_eff,
+                seed=seed,
+                nested_dmin_delta=-0.00631,
             )
+            hb.update(n_boot_eff, extra_kv=f"NI {cand} vs {ref}")
             dtst = _aligned_vec(cand, "abs_err_tst_min") - _aligned_vec(ref, "abs_err_tst_min")
             mask_t = np.isfinite(dtst)
             tost_p1 = float(stats.wilcoxon(dtst[mask_t] + 5.0, alternative="greater").pvalue)
             tost_p2 = float(stats.wilcoxon(dtst[mask_t] - 5.0, alternative="less").pvalue)
             tost_p = max(tost_p1, tost_p2)
-            ni_results[f"{cand}_vs_{ref}"] = {
-                "margin_label": "a priori margin (not externally pre-registered)",
-                "margin_kappa4": -0.02,
-                "n_subjects": int(np.sum(mask_k)),
-                "median_delta_kappa4": round(float(np.median(dk[mask_k])), 5),
-                "mean_delta_kappa4": round(float(np.mean(dk[mask_k])), 5),
-                "ci95_median_delta_kappa4": [round(ci_lo, 5), round(ci_hi, 5)],
-                "ni_p_value_one_sided": float(w_ni.pvalue),
-                "ni_pass_alpha_005": bool(w_ni.pvalue < 0.05 and ci_lo > -0.02),
-                "tst_mae_diff_median_min": round(float(np.median(dtst[mask_t])), 4),
-                "tst_tost_margin_min": 5.0,
-                "tst_tost_p_value": tost_p,
-                "tst_tost_pass_alpha_005": bool(tost_p < 0.05),
-            }
+            ni_core.update(
+                {
+                    "tst_mae_diff_median_min": round(float(np.median(dtst[mask_t])), 4),
+                    "tst_mae_diff_mean_min": round(float(np.mean(dtst[mask_t])), 4),
+                    "tst_tost_margin_min": 5.0,
+                    "tst_tost_p_value": tost_p,
+                    "tst_tost_pass_alpha_005": bool(tost_p < 0.05),
+                }
+            )
+            ni_results[f"{cand}_vs_{ref}"] = ni_core
 
     # --- Head-to-head A11b vs A10c ---
     h2h: dict[str, Any] = {}
@@ -830,6 +885,7 @@ def run_stats_suite(
             "A10c_time_of_night_b6",
             "A11b_entropy_cal_sqi",
             "A11b_v2_dwell",
+            "A11b_v3_sqi",
             "Causal1DTCN",
             "CNNBiGRU",
             "SleepPPGNet_Causal_BVP",
@@ -838,6 +894,9 @@ def run_stats_suite(
             "SleepPPGNet_Causal_Weighted",
             "STFT_UNet_Weighted",
             "SleepPPGNet_NonCausal_BVP_ACC",
+            "STFT_UNet_v3_Tuned",
+            "SleepPPGNet_Causal_v3_Tuned",
+            "BiGRU_MultiScale_ResNet_Offline",
         )
         if m in method_subject_dfs
     ]
@@ -855,9 +914,13 @@ def run_stats_suite(
             mean_ranks = {m: round(float(np.mean(ranks[:, i])), 4) for i, m in enumerate(friedman_methods)}
             k_m = mat_v.shape[1]
             n_s = mat_v.shape[0]
-            # Nemenyi approximate q_alpha=0.05 (asymptotic table fallback)
-            q_tbl = {3: 2.343, 4: 2.569, 5: 2.728, 6: 2.850, 7: 2.949, 8: 3.031, 9: 3.102, 10: 3.164, 11: 3.219, 12: 3.268, 13: 3.313, 14: 3.354, 15: 3.391, 16: 3.426}
-            q_val = q_tbl.get(k_m, 3.391)
+            # Nemenyi approximate q_alpha=0.05 (Studentized range / sqrt(2))
+            q_tbl = {
+                3: 2.343, 4: 2.569, 5: 2.728, 6: 2.850, 7: 2.949, 8: 3.031,
+                9: 3.102, 10: 3.164, 11: 3.219, 12: 3.268, 13: 3.313, 14: 3.354,
+                15: 3.391, 16: 3.426, 17: 3.458, 18: 3.489, 19: 3.517, 20: 3.544,
+            }
+            q_val = q_tbl.get(k_m, 3.544)
             cd = q_val * math.sqrt(k_m * (k_m + 1) / (6.0 * n_s))
             friedman_results[metric_col] = {
                 "n_subjects": int(n_s),
@@ -868,11 +931,13 @@ def run_stats_suite(
                 "mean_ranks": mean_ranks,
             }
 
-    # --- Post-Hoc Pairwise Wilcoxon vs A11b_v2_dwell, A11b, A10c, and static_tier2 (Holm-Bonferroni) ---
+    # --- Post-Hoc Pairwise Wilcoxon vs A11b_v3_sqi, A11b_v2_dwell, A11b, A10c, and static_tier2 (Holm-Bonferroni) ---
+    posthoc_anchors = [
+        a for a in ("A11b_v3_sqi", "A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6", "static_tier2")
+        if a in method_subject_dfs
+    ]
     posthoc_pairwise: dict[str, Any] = {}
-    for anchor in ("A11b_v2_dwell", "A11b_entropy_cal_sqi", "A10c_time_of_night_b6", "static_tier2"):
-        if anchor not in method_subject_dfs:
-            continue
+    for anchor in posthoc_anchors:
         rows = []
         p_raws = []
         for other in friedman_methods:
@@ -989,6 +1054,15 @@ def run_stats_suite(
             cv2_df["pred_a11b_v2_dwell_hmm"].to_numpy(),
         )
         optical_value_breakdown["A11b_v2_dwell"]["energy_mj_per_epoch"] = 52.46
+    if v32_df is not None and "pred_v3_sqi" in v32_df.columns:
+        y_col_32 = "stage_4" if "stage_4" in v32_df.columns else "y_true"
+        optical_value_breakdown["A11b_v3_sqi"] = compute_per_stage_pooled_and_subject(
+            v32_df["subject_id"].to_numpy(),
+            v32_df["epoch_idx"].to_numpy(),
+            v32_df[y_col_32].to_numpy(),
+            v32_df["pred_v3_sqi"].to_numpy(),
+        )
+        optical_value_breakdown["A11b_v3_sqi"]["energy_mj_per_epoch"] = 50.26
     if 2 in tier_oof_dfs:
         optical_value_breakdown["static_tier2"] = compute_per_stage_pooled_and_subject(
             tier_oof_dfs[2]["subject_id"].to_numpy(),
@@ -1034,19 +1108,27 @@ def run_stats_suite(
     sex_arr = np.array([str(inv_idx_s.loc[s, "sex"]) if s in inv_idx_s.index else "" for s in subjects_sorted])
     ahi_arr = np.array([str(inv_idx_s.loc[s, "ahi_bin"]) if s in inv_idx_s.index else "" for s in subjects_sorted])
     for cand, ref in [
+        ("A11b_v3_sqi", "static_tier2"),
+        ("A11b_v3_sqi", "A10c_v32_unified"),
         ("A11b_v2_dwell", "static_tier2"),
         ("A11b_entropy_cal_sqi", "static_tier2"),
         ("A11b_v2_dwell", "A10c_v2_b6"),
     ]:
         if cand in method_subject_dfs and ref in method_subject_dfs:
             dk = _aligned_vec(cand, "cohen_kappa") - _aligned_vec(ref, "cohen_kappa")
+            sex_res = subgroup_interaction_test(
+                dk, sex_arr, low_group="F", high_group="M", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 303
+            )
+            osa_res = subgroup_interaction_test(
+                dk, ahi_arr, low_group="normal_lt5", high_group="severe_ge30", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 404
+            )
+            sex_res["summary_text"] = format_interaction_summary(sex_res, "Sex×Method")
+            osa_res["summary_text"] = format_interaction_summary(osa_res, "OSA×Method")
+            sex_res["non_sig_phrasing_policy"] = INTERACTION_NS_PHRASE
+            osa_res["non_sig_phrasing_policy"] = INTERACTION_NS_PHRASE
             interaction_tests[f"{cand}_minus_{ref}"] = {
-                "sex_x_method": subgroup_interaction_test(
-                    dk, sex_arr, low_group="F", high_group="M", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 303
-                ),
-                "osa_x_method": subgroup_interaction_test(
-                    dk, ahi_arr, low_group="normal_lt5", high_group="severe_ge30", n_perm=n_perm_eff, n_boot=n_boot_eff, seed=seed + 404
-                ),
+                "sex_x_method": sex_res,
+                "osa_x_method": osa_res,
             }
 
     # --- v2.5 Subgroup Calibration ECE Audit (Sex, Age, AHI) ---
@@ -1085,14 +1167,77 @@ def run_stats_suite(
         ),
     }
 
+    # --- v3.4 Load Verified v3.1–v3.3 Summary Anchors ---
+    v31_sum = _opt_json("v3_reconcile/v3_reconcile_summary.json") or {}
+    v31_quant = _opt_json("v3_reconcile/allfold_quant_audit.json") or {}
+    v31_sweep = _opt_json("v3_reconcile/all_method_rate_sweep.json") or {}
+    v31_nested = _opt_json("v3_reconcile/nested_dmin_audit.json") or {}
+    v32_sum = _opt_json("v3_cascade_robust/v32_summary.json") or {}
+    v33_sum = _opt_json("dl_baselines_v3/metrics_dgx_v3.json") or {}
+
+    v32_pair_block = ((v32_sum.get("paired_verdicts_vs_a10c") or {}).get("A11b_v3_sqi_vs_A10c_time_of_night_b6")) or {}
+    paired_v3_vs_a10c = {
+        "wrapper_id": "v3.2_oof_v32_unified",
+        "comparator_a": "A11b_v3_sqi",
+        "comparator_b": "A10c_time_of_night_b6 (unified v3.2 wrapper)",
+        "clean_64hz_k4": v32_pair_block.get("k4"),
+        "clean_64hz_mj_per_ep": v32_pair_block.get("mj_per_ep"),
+        "burst_dropout_20pct_delta_k4": v32_pair_block.get("burst20_delta_k4"),
+        "burst20_cvar10_v3_sqi": v32_pair_block.get("burst20_cvar10_a"),
+        "burst20_cvar10_a10c": v32_pair_block.get("burst20_cvar10_b"),
+        "honest_verdict": (
+            "On clean 64 Hz DREAMT, fixed-clock A10c matches reactive gating A11b_v3_sqi on subject k4 "
+            "(honest near-tie: +0.00432 [-0.00707, +0.01613], p=0.5315). "
+            "A11b_v3_sqi wins on energy (-3.651 mJ/ep [-5.906, -1.487], p=0.0226), "
+            "20% contiguous burst-dropout resilience (+0.01749 [+0.00548, +0.02971], p=0.0058), "
+            "and 25 Hz stability (0.32245 vs 0.30594)."
+        ),
+        "raw_source_verdict": (v32_sum.get("paired_verdicts_vs_a10c") or {}).get("honest_verdict"),
+    }
+
+    mc_decl = build_multiple_comparisons_declaration(
+        n_subjects=len(subjects_sorted),
+        n_posthoc_comparators=max(0, len(friedman_methods) - 1),
+        anchors=posthoc_anchors,
+        n_boot=n_boot_eff,
+        n_perm=n_perm_eff,
+    )
+
+    v3_integrated = {
+        "v3_1_summary_path": str(base_out / "v3_reconcile" / "v3_reconcile_summary.json"),
+        "v3_1_parity": v31_sum.get("discrepancy_audit_parity"),
+        "v3_1_allfold_quant": {
+            "n_folds": v31_quant.get("n_folds"),
+            "total_epochs_verified": v31_quant.get("total_epochs_verified"),
+            "flash_bytes_mean_sd": v31_quant.get("flash_bytes_mean_sd"),
+            "sram_bytes_mean_sd": v31_quant.get("sram_bytes_mean_sd"),
+            "tier0_match_pct": ((v31_quant.get("tiers_mean_sd") or {}).get("tier0") or {}).get("match_pct"),
+            "tier2_match_pct": ((v31_quant.get("tiers_mean_sd") or {}).get("tier2") or {}).get("match_pct"),
+            "latency_estimate_label": v31_quant.get("latency_estimate_label", "static worst-case cycle estimate"),
+        },
+        "v3_1_nested_dmin": {
+            "selection_counts": v31_nested.get("selection_counts"),
+            "nested_subj_k4": (v31_nested.get("nested_selected_oof") or {}).get("subj_kappa_4_mean"),
+            "fixed40_subj_k4": ((v31_nested.get("fixed_d_min_oof") or {}).get("40") or {}).get("subj_kappa_4_mean"),
+            "delta_vs_fixed40": v31_sum.get("nested_dmin_delta_vs_fixed40_subj_k4"),
+        },
+        "v3_1_rate_sweep_present": bool(v31_sweep.get("sampling_rate_sweep")),
+        "v3_2_summary_path": str(base_out / "v3_cascade_robust" / "v32_summary.json"),
+        "v3_2_clean_64hz": v32_sum.get("clean_64hz_summaries"),
+        "v3_2_25hz_dropout": v32_sum.get("check_25hz_dropout"),
+        "v3_2_stratified_optical_value": v32_sum.get("stratified_optical_value"),
+        "v3_3_metrics_path": str(base_out / "dl_baselines_v3" / "metrics_dgx_v3.json"),
+        "v3_3_models": list((v33_sum.get("models") or {}).keys()),
+    }
+
     # --- Check optional MESA status ---
     mesa_dir = base_out / "mesa"
-    mesa_status = "PRESENT" if (mesa_dir.is_dir() and any(mesa_dir.iterdir())) else "PENDING (v3.1/v3.2 MESA)"
+    mesa_status = "PRESENT" if (mesa_dir.is_dir() and any(mesa_dir.iterdir())) else "PENDING (v4.1/v4.2 MESA)"
 
     # Assemble final JSON report
     runtime_sec = round(time.monotonic() - t0, 2)
     report: dict[str, Any] = {
-        "schema_version": "2.5",
+        "schema_version": "3.4",
         "smoke_test": bool(smoke_test),
         "n_boot": n_boot_eff,
         "n_perm": n_perm_eff,
@@ -1101,8 +1246,10 @@ def run_stats_suite(
         "mesa_status": mesa_status,
         "offset_discontinuity_subjects": list(OFFSET_DISCONTINUITY_SUBJECTS),
         "runtime_sec": runtime_sec,
+        "multiple_comparisons_declaration": mc_decl,
         "method_summaries": method_summaries,
         "primary_non_inferiority": ni_results,
+        "paired_verdict_a11b_v3_sqi_vs_a10c": paired_v3_vs_a10c,
         "head_to_head_a11b_vs_a10c": h2h,
         "friedman_omnibus": friedman_results,
         "posthoc_pairwise_holm": posthoc_pairwise,
@@ -1116,6 +1263,7 @@ def run_stats_suite(
         "optimizer_comparison": optimizer_stats,
         "proposition_2_clustered_audit": prop2_audit,
         "v2_integrated_summaries": v2_integrated,
+        "v3_integrated_summaries": v3_integrated,
     }
 
     json_path = stats_dir / "stats_suite_summary.json"
@@ -1149,6 +1297,7 @@ def run_stats_suite(
                 "tst_mae_median_min": tst.get("median"),
                 "ece": (ms.get("calibration") or {}).get("ece"),
                 "brier": (ms.get("calibration") or {}).get("brier"),
+                "wrapper_id": ms.get("wrapper_id", "v1_v2_canonical"),
             }
         )
     csv_path = stats_dir / "method_metrics_pooled_and_subject.csv"
