@@ -4,7 +4,7 @@
 
 ![Release](https://img.shields.io/badge/Release-v2.5.0_(Frozen)-009E73)
 ![Next](https://img.shields.io/badge/Next-v3.1_Hardening_%E2%86%92_v4.1_MESA-0072B2)
-![Tests](https://img.shields.io/badge/Tests-72_passed-009E73)
+![Tests](https://img.shields.io/badge/Tests-84_passed-009E73)
 ![Target MCU](https://img.shields.io/badge/Target_MCU-ARM_Cortex--M4F-E69F00)
 ![Dev Cohort](https://img.shields.io/badge/Dev_Cohort-DREAMT_v2.2.0_(N%3D100)-009E73)
 ![External Cohort](https://img.shields.io/badge/External_Cohort-NSRR_MESA_(v4)-CC79A7)
