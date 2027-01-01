@@ -2,8 +2,8 @@
 
 ## 1. Header Metadata
 - **RFC ID:** `RFC-vX.Y`
-- **Version:** `vX.Y` (freeze tags advance monotonically, e.g. `v2.5.0`, `v3.2.0` — never backwards)
-- **Parent Major Rollup:** `docs/releases/vX.md` (replace `vX` with `v1.md`, `v2.md`, `v3.md`, ...)
+- **Version:** `vX.Y` (freeze tags advance monotonically, e.g. `v2.5.0`, `v3.4.0`, `v4.2.0` — never backwards)
+- **Parent Major Rollup:** `docs/releases/vX.md` (replace `vX` with `v1.md`, `v2.md`, `v3.md`, `v4.md`, ...)
 - **Status:** `PROPOSED | IN_PROGRESS | IMPLEMENTED | SUPERSEDED`
 - **Git Tag / Branch:** `tag: vX.Y.Z` / `branch: feat/vX.Y-<slug>` (legacy `phaseN` tag if retroactive: `N/A`)
 - **Date:** `YYYY-MM-DD`

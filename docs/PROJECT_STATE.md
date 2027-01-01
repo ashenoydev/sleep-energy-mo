@@ -3,8 +3,9 @@
 ## Release Architecture & Rollups
 - **Version 1 — Frozen Core ([`docs/releases/v1.md`](releases/v1.md)):** `v1.0`–`v1.6` (`tag: v1.0.0`, snapshot `OUTPUT_DIR/releases/v1.0.0/`).
 - **Version 2 — DREAMT Upgrades ([`docs/releases/v2.md`](releases/v2.md)):** **FROZEN at `v2.5.0`** (`v2.1`–`v2.5`, snapshot `OUTPUT_DIR/releases/v2.5.0/`, `30` files, `29/29` SHA256 OK, **`72/72` pytest**).
-- **Version 3 — NSRR MESA ([`docs/releases/v3.md`](releases/v3.md)):** `v3.1`–`v3.2` next toward **`v3.2.0` Freeze** (labels untouched until `v2.5.0` committed/tagged).
-- **Env / Cohort:** `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj (`55F/45M`, `49/100` zero-N3) / `80,189` ep / `77` causal feat (split SHA256 `6b0000a3...`).
+- **Version 3 — Second-Round Review Hardening ([`docs/releases/v3.md`](releases/v3.md)):** `v3.1`–`v3.4` (`PLANNED` toward **`v3.4.0` Freeze**; **Zero MESA Touched**).
+- **Version 4 — NSRR MESA External Validation ([`docs/releases/v4.md`](releases/v4.md)):** `v4.1`–`v4.2` (`PLANNED` toward **`v4.2.0` Freeze**; **STROBE + TRIPOD+AI**; held until `v3.4.0` freeze).
+- **Target Venues & Env:** **`IEEE JBHI` / `AHLI CHIL (PMLR)`** · `CODE_DIR/.venv` (`Py 3.14.4`, `torch 2.16.0+cu132`, `MAX_WORKERS=16`), DREAMT v2.2.0 `100` subj (`55F/45M`, `49/100` zero-N3) / `80,189` ep / `77` causal feat (split SHA256 `6b0000a3...`).
 
 ## `v1.0`–`v1.6` Frozen Anchor (`v1.0.0`, `N=100`, `80,189` Epochs)
 *Energy stamp: `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER` (`ASSUMPTION` IC constants; PPK2=`PENDING`).*
@@ -23,10 +24,16 @@
   - Optical REM F1 (`P/S`): `T0 0.063/0.042` → `A11b v2 0.292/0.200` → `T2 0.342/0.238`.
   - Sleep-trend `TST` MAE (`T2`): hard `45.63m` / prob `47.09m` vs fold-isolated trainmean **`60.31m`**.
   - Interactions (`v2_dwell − T2`): `Sex×Method` `perm_p=0.5001` (`55F/45M`), `OSA×Method` `perm_p=0.7309` (`26 <5 vs 25 >=30`).
-  - All 8 PNG+PDF figs & 8 `.tex` tables verified (`0` NaNs, Visual QA PASS); `7` `[VERIFY_DOI_BEFORE_SUBMIT]` items listed in [`related_work.md`](related_work.md).
+  - All 8 PNG+PDF figs & 8 `.tex` tables verified (`0` NaNs, Visual QA PASS); `7` `[VERIFY_DOI_BEFORE_SUBMIT]` items in [`related_work.md`](related_work.md).
 
-## `v3.1`–`v3.2` MESA Readiness (Labels Untouched Until `v2.5.0` Tag)
+## `v3.1`–`v3.4` Hardening Track (Next — Zero MESA Touched)
+- [`RFC-v3.1`](rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md): Reconcile `64/32/25 Hz` extractor & all-5-fold `soa_int16` quantization.
+- [`RFC-v3.2`](rfcs/RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md): `A11b_v3_sqi` bounded dwell, burst-dropout CVaR & optical-value audit.
+- [`RFC-v3.3`](rfcs/RFC-v3.3-dl-sanity-audit-and-offline-reference.md): `dgx_bundle` overfit/sanity audit & non-causal offline reference.
+- [`RFC-v3.4`](rfcs/RFC-v3.4-stats-precision-citations-and-v3-freeze.md): Stats precision, `7/7` DOIs, `v3.4.0` freeze + `A11b_v3_sqi` vs `A10c` lock.
+
+## `v4.1`–`v4.2` MESA Readiness (Strictly Held Until `v3.4.0` Freeze)
 - **`1,237` EDFs** on disk in `MESA_DIR` vs `1,835` rows in `mesa-actigraphy-psg-overlap.csv` (`0` labels loaded).
 
 ## Open TODOs
-- Commit & tag `v2.5.0`, verify `7` DOIs pre-submission, collect PPK2 traces, then launch `v3.1` MESA audit/extraction.
+- Commit doc restructuring on `main`, then branch `feat/v3.1-pipeline-reconciliation`; collect PPK2 traces when hardware available; unseal MESA strictly after `v3.4.0`.

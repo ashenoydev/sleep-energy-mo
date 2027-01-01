@@ -1,6 +1,6 @@
 # Limitations & Honest Negative Results (`v2.5`)
 
-1. **Single Apnea-Clinic Discovery Cohort (DREAMT v2.2.0):** `N=100` subjects (`55F/45M`, `49/100` zero-N3, `80,189` valid epochs) from an apnea-clinic population. External validation on NSRR MESA (`v3.1/v3.2`) is **`PENDING`** and held strictly untouched until the `v2.5.0` freeze.
+1. **Single Apnea-Clinic Discovery Cohort (DREAMT v2.2.0):** `N=100` subjects (`55F/45M`, `49/100` zero-N3, `80,189` valid epochs) from an apnea-clinic population. External validation on NSRR MESA (`v4.1/v4.2`) is **`PENDING`** and held strictly untouched until the `v3.4.0` freeze.
 2. **Sleep-Trend Estimation vs. Clinical-Grade PSG:** All night-level endpoint estimators (`TST`, `SE`, `SOL`, `WASO`, `REM%`, `N3%`) — both hard-label and probabilistic posterior — are framed strictly as *sleep-trend estimation*, **not** clinical-grade polysomnography equivalence.
 3. **Upstream Alignment Discontinuities:** `v1.1` alignment reduced `mixed_epochs` from `12,816 -> 233`, with 3 subjects (`S027`, `S048`, `S077`) showing upstream offset discontinuities; `N=97` vs. `N=100` sensitivity checks are reported alongside primary `N=100` results.
 4. **Analytical Energy Model & Pending PPK2 Traces:** All energy and battery-life numbers carry the stamp `ANALYTICAL ESTIMATE, NOT MEASURED HARDWARE POWER`. IC datasheet constants are marked `ASSUMPTION` until vendor-PDF cross-checked; benchtop Nordic PPK2 traces (`firmware/nrf52840_bench/`) are **`PENDING`**. Platform overhead floors (`+0 / +50 / +100 uW`) model quiescent BLE/PMIC/RTC loads.

@@ -1,19 +1,21 @@
 # Changelog
 
-All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and **strictly monotonic Semantic Versioning**. Historical linear tags (`phase0`–`phase6`) are preserved verbatim as retroactive minor records (`v1.0`–`v1.6`) under Version 1 (`tag: v1.0.0`). See [`docs/releases/v1.md`](docs/releases/v1.md), [`docs/releases/v2.md`](docs/releases/v2.md), and [`docs/releases/v3.md`](docs/releases/v3.md).
+All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and **strictly monotonic Semantic Versioning**. Historical linear tags (`phase0`–`phase6`) are preserved verbatim as retroactive minor records (`v1.0`–`v1.6`) under Version 1 (`tag: v1.0.0`). See [`docs/releases/v1.md`](docs/releases/v1.md), [`docs/releases/v2.md`](docs/releases/v2.md), [`docs/releases/v3.md`](docs/releases/v3.md), and [`docs/releases/v4.md`](docs/releases/v4.md).
 
 ## [Unreleased]
 
-### Documentation Architecture Upgrade (`v1.0`–`v1.6` RFC Split & Broad Version Rollups)
-- **Added**: Mandatory 8-section RFC template (`docs/rfcs/TEMPLATE.md`).
-- **Added**: Full retroactive RFCs [`RFC-v1.0`](docs/rfcs/RFC-v1.0-infrastructure-and-guardrails.md) through [`RFC-v1.6`](docs/rfcs/RFC-v1.6-subject-stats-equity-figures-and-tables.md), migrated [`RFC-v2.1`](docs/rfcs/RFC-v2.1-cascade-coldstart-and-tier-ablation.md) & [`RFC-v2.2`](docs/rfcs/RFC-v2.2-mofs-equal-budget-and-cafs.md), and planned 8-section specs `RFC-v2.3`–`RFC-v2.5` and `RFC-v3.1`–`RFC-v3.2`.
-- **Added**: Broad major version rollups [`docs/releases/v1.md`](docs/releases/v1.md), [`docs/releases/v2.md`](docs/releases/v2.md), and [`docs/releases/v3.md`](docs/releases/v3.md).
-- **Fixed**: Removed backwards freeze notation (`v2.5 -> v2.0.0` is now strictly monotonic **`v2.5.0`**; MESA freeze is **`v3.2.0`**) and updated `GEMINI.md`, `README.md`, `docs/ROADMAP.md`, and `docs/PROJECT_STATE.md`.
+### Documentation & Roadmap Restructuring (`README` Paper Focus, `v3.1`–`v3.4` Hardening & MESA → `v4.1`–`v4.2`)
+- **Changed**: Refactored [`README.md`](README.md) into a crisp, reviewer-friendly research-paper landing page centered on 3 headline contributions, a unified `v2.5.0` summary table (`k4`/`k3`/`MF1`/energy/MCU), and a 4-row major-version table (`v1`–`v4`).
+- **Added**: Version 3 rollup [`docs/releases/v3.md`](docs/releases/v3.md) and 4 `PLANNED` 8-section RFCs (`RFC-v3.1`–`RFC-v3.4`) addressing Second-Round Review hardening on DREAMT (zero MESA touched).
+- **Changed**: Migrated MESA external validation from `v3.1`–`v3.2` to **Version 4 (`v4.1`–`v4.2` → `v4.2.0` Freeze)** in [`docs/releases/v4.md`](docs/releases/v4.md), [`RFC-v4.1`](docs/rfcs/RFC-v4.1-mesa-audit-and-harmonized-extract.md), and [`RFC-v4.2`](docs/rfcs/RFC-v4.2-mesa-locked-eval-and-artifact-freeze.md), bound to frozen `v3.4.0` + hard XML timing-vs-label barrier + timestamped `A11b_v3_sqi` vs. `A10c` lock.
+- **Changed**: Standardized venue/reporting terminology to **`AHLI CHIL (PMLR)` / `IEEE JBHI`** and **`STROBE participant-flow` + `TRIPOD+AI`** across living docs, `docs/ROADMAP.md`, `docs/rfcs/README.md`, `docs/PROJECT_STATE.md`, and `GEMINI.md`.
 
-### Planned (`v2.4`–`v2.5` → `v2.5.0` Freeze, then `v3.1`–`v3.2` → `v3.2.0` Freeze)
-- `v2.4`: 2-tier Cortex-M4F full runtime SRAM (`-fstack-usage` + ring buffers + latency), causal `64/32/25 Hz` PPG rate sweep, Nordic PPK2 harness.
-- `v2.5` (`v2.5.0` Freeze): Sleep-architecture trend estimator, `Sex×Method`/`OSA×Method` interactions, paired `a11d_entropy_uncal`, verified DOIs, refreshed figs/tables, SHA256 snapshot.
-- `v3.1`–`v3.2` (`v3.2.0` Freeze): 100% NSRR MESA (`1,835` overlap) CONSORT audit, harmonized 2-tier causal extraction, locked zero-shot + internal replication, refreshed Table 3 / Fig 7 / Fig 8, Python 3.12 ACM Docker artifact.
+### Planned (`v3.1`–`v3.4` → `v3.4.0` Freeze, then `v4.1`–`v4.2` → `v4.2.0` Freeze)
+- `v3.1`: Reconcile `64/32/25 Hz` causal BVP extractor with headline `64 Hz` and run all-5-fold `soa_int16` quantization (`80,189` epochs).
+- `v3.2`: `A11b_v3_sqi` SQI-aware bounded dwell, burst-dropout + motion+drift CVaR suite, and optical-value audit.
+- `v3.3`: DGX A100 DL sanity audit (`1–2` subj overfit, logits/checkpointing) and strong non-causal offline reference.
+- `v3.4` (`v3.4.0` Freeze): Stats precision, `7/7` verified DOIs, refreshed 8 figs/8 `.tex` tables, immutable `v3.4.0` snapshot & MESA hypothesis lock.
+- `v4.1`–`v4.2` (`v4.2.0` Freeze): 100% NSRR MESA (`1,835` overlap) **STROBE participant-flow** + inclusion-bias audit, hard XML timing-vs-label barrier, harmonized 2-tier causal extraction, locked zero-shot (zero post-shift edits) + internal replication, refreshed Table 3 / Fig 7 / Fig 8, Python 3.12 Docker artifact.
 
 ---
 
