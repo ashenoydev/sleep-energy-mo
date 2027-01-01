@@ -24,13 +24,13 @@ Every minor version (`v1.x`, `v2.x`, `v3.x`, `v4.x`, …) requires a full 8-sect
 | [`RFC-v2.4`](RFC-v2.4-embedded-full-memory-and-ppk2.md) | 2-Tier Cortex-M4F Full Runtime SRAM, Causal PPG Rate Sweep, and Nordic PPK2 Harness | `v2.4` | `feat/v2.4-embedded-and-hw-prep` | `IMPLEMENTED (v2.4.0)` |
 | [`RFC-v2.5`](RFC-v2.5-stats-citations-and-v2-freeze.md) | Interaction Statistics, Sleep-Architecture Trend Estimator, Verified Bibliography & `v2.5.0` Freeze | `v2.5` | `feat/v2.5-report-and-freeze` (`v2.5.0`) | `IMPLEMENTED (v2.5.0)` |
 
-## Version 3 — Second-Round Review Hardening on DREAMT ([`docs/releases/v3.md`](../releases/v3.md), Freeze Target `v3.4.0`, Zero MESA Touched)
+## Version 3 — Second-Round Review Hardening on DREAMT ([`docs/releases/v3.md`](../releases/v3.md), **Frozen `tag: v3.4.0`**, Zero MESA Touched)
 | RFC | Title | Version | Target Branch / Tag | Status |
 |---|---|---|---|---|
 | [`RFC-v3.1`](RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md) | 64 Hz Pipeline Reconciliation, 25 Hz Causal Consistency, and All-5-Fold Quantization | `v3.1` | `feat/v3.1-reconcile-25hz-and-quant` | `IMPLEMENTED (v3.1.0)` |
 | [`RFC-v3.2`](RFC-v3.2-sqi-bounded-dwell-burst-dropout-and-optical-value.md) | SQI-Aware Bounded Dwell, Burst-Dropout Robustness, and Optical Value Audit | `v3.2` | `feat/v3.2-sqi-dwell-and-optical-value` | `IMPLEMENTED (v3.2.0)` |
 | [`RFC-v3.3`](RFC-v3.3-dl-sanity-audit-and-offline-reference.md) | DGX Deep Learning Sanity Audit and Strong Offline Reference | `v3.3` | `feat/v3.3-dl-sanity-and-reference` | `IMPLEMENTED (v3.3.0)` |
-| [`RFC-v3.4`](RFC-v3.4-stats-precision-citations-and-v3-freeze.md) | Statistical Precision, Citation Verification, Artifact Refresh, and Version 3 Freeze (`v3.4.0`) | `v3.4` | `feat/v3.4-stats-and-v3-freeze` (`v3.4.0`) | `PLANNED` |
+| [`RFC-v3.4`](RFC-v3.4-stats-precision-citations-and-v3-freeze.md) | Statistical Precision, Citation Verification, Artifact Refresh, and Version 3 Freeze (`v3.4.0`) | `v3.4` | `feat/v3.4-v3-report-and-freeze` (`v3.4.0`) | `IMPLEMENTED (v3.4.0)` |
 
 ## Version 4 — 100% NSRR MESA External Validation & Artifact Freeze ([`docs/releases/v4.md`](../releases/v4.md), Freeze Target `v4.2.0`)
 | RFC | Title | Version | Target Branch / Tag | Status |

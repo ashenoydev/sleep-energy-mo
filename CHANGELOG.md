@@ -4,6 +4,18 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [3.4.0] - 2027-01-01 — Version 3 Freeze: Statistical Precision, Verified Citations, 8 Figs/8 Tables & MESA v4 Protocol Lock ([`RFC-v3.4`](docs/rfcs/RFC-v3.4-stats-precision-citations-and-v3-freeze.md))
+Final DREAMT hardening release freeze (`OUTPUT_DIR/releases/v3.4.0/`, `30` files, `manifest.sha256` verified; **`96/96` pytest**; `broken_links=0`; **Zero MESA labels loaded**, `1,429/1,835` EDFs on disk).
+- **Added**: `tests/test_v34_stats_precision.py` (`+5` tests, `96/96` passing), `docs/MESA_V4_LOCKED_PROTOCOL.md` (timestamped single primary endpoint `A11b_v3_sqi` vs `A10c B=6`, label-free `t=0` clock anchor, Actiwatch mapping + causal warmup rule, zero post-shift edits, STROBE + inclusion-bias audit), exploratory NI & interaction formatting & single-wrapper consistency helpers in `src/eval/v25_upgrades.py`.
+- **Changed (`stats_suite.py` `schema 3.4`, `28` methods, `n_boot=5,000, n_perm=5,000`, `32.64 s`)**: Integrated `v3.1`–`v3.3` OOF (`oof_v32.parquet` unified wrapper & `oof_preds_dgx_v3.parquet`), Friedman `k=19, χ²=199.49, p=1.27e-32, CD=2.80`, explicit Holm-Bonferroni hypothesis family declaration, single-wrapper provenance check (`A10c 0.3191` `v3.2` vs `0.3217` `v3.1` never mixed).
+- **Verified `v3.4.0` vs. `v2.5.0` / `v1.0.0` Findings**:
+  - Exploratory `-0.02` NI (`nested D_min Δ=-0.00631`; confirmatory lock reserved for MESA `v4.2`): `v3_sqi − Full-77` mean `+0.00233 [-0.01569, +0.02041]`, med `+0.00904 [-0.01024, +0.02859]`, `p=0.00150` (PASS); `v3_sqi − Static T2` mean `-0.01274 [-0.02487, -0.00008]`, med `-0.00848 [-0.02191, +0.00028]`, `p=0.06964` (HONEST FAIL); `v2_dwell − Static T2` med `-0.00546 [-0.01907, +0.00440]` (`p=0.03267`), mean `-0.01213 [-0.02387, -0.00049]`.
+  - Paired `v3_sqi − A10c` (`v3.2` unified): clean `κ₄ +0.00432 [-0.00707, +0.01613] p=0.5315` (honest near-tie), `mJ/ep -3.651 p=0.0226`, `20%` burst-dropout `+0.01749 p=0.0058` (`CVaR=-0.1353`).
+  - Subgroup interactions (`v3_sqi − Static T2`, phrased *"no statistically significant interaction detected (underpowered for small subgroup effects)"*): `Sex Δ=+0.0044 [-0.0200, +0.0290] p=0.734`, `OSA Δ=-0.0065 [-0.0405, +0.0252] p=0.693`.
+- **Visual & Citation Closeout**: Refreshed all 8 PNG+PDF figures (incl. Fig 1A/1B polish nudges, Fig 2 `25 Hz` Cons/Lin bands, Fig 6 interaction CIs, Fig 8 19-method CD + Burst vs honest i.i.d. CVaR + exploratory NI CI plot) & 8 booktabs `.tex` tables (`0` NaNs across `journal` & `conference` tracks). Verified `8` works with primary DOIs (`Peretti et al. iWOAR 2024` corrected to HAR FS; only `DREAMT v2.2.0` PhysioNet DOI retained as `[VERIFY_DOI_BEFORE_SUBMIT]`).
+
+---
+
 ## [3.3.0] - 2027-01-01 — DGX A100 DL Forensic Audit, Tuned Fair Parity & BiGRU Offline Reference ([`RFC-v3.3`](docs/rfcs/RFC-v3.3-dl-sanity-audit-and-offline-reference.md))
 Verified 5-fold run on **`NVIDIA A100-SXM4-40GB`** (`3,634.43 s`, peak VRAM `6,956.45 MB`, `OUTPUT_DIR/dl_baselines_v3/{audit_diag_v3.json,flops_dgx_v3.json,metrics_dgx_v3.json,oof_preds_dgx_v3.parquet}` = `80,189` ep / `100` subj / `0` nulls / `0` `.pt` in `Light_Outputs/`; **Zero MESA Touched**; `91/91` pytest).
 - **Added**: `dgx_bundle/run_dgx_v3.sh`, `tests/test_dgx_v3_audit.py` (`+7` tests, `91/91` passing), `pull_results_v3`/`mirror_light_v3` in `dgx_sync.sh`, `--mode v3_audit_diag`, `--mode v3_fair`, `--resume` strict checkpoint reload, `inv_freq_focal` (`power=0.85, max_ratio=12.0, gamma=2.0`), per-night log-STFT normalization, and `BiGRU_MultiScale_ResNet_Offline` (`OFFLINE_REF / MCU_FAIL`).

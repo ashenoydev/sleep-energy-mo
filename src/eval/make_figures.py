@@ -134,7 +134,9 @@ def _fig1_hero_pareto(
     dgx_m = _safe_load_json(base_out / "dl_baselines" / "metrics_dgx.json").get("models", {})
     dgx_f = _safe_load_json(base_out / "dl_baselines" / "flops_dgx.json").get("models", {})
 
-    csv_p = base_out / "stats" / "method_metrics_pooled_and_subject.csv"
+    csv_p = fig_dir.parent / "stats" / "method_metrics_pooled_and_subject.csv"
+    if not csv_p.is_file():
+        csv_p = base_out / "stats" / "method_metrics_pooled_and_subject.csv"
     mdf = pd.read_csv(csv_p).set_index("method") if csv_p.is_file() else pd.DataFrame()
 
     # Collect (key, label, energy, pooled_k4, tst_mae_min, color, marker, size, edge, facecolor, dx_a, dy_a, dx_b, dy_b, ha_a, ha_b)
@@ -188,13 +190,13 @@ def _fig1_hero_pareto(
         ("static_tier0", "Static T0", OI_GREY, "s", 68, False, False, (6, 4), "left", (6, -9), "left", True),
         ("static_tier1", "Static T1", OI_BLACK, "s", 68, False, False, (6, -12), "left", (6, 5), "left", True),
         ("static_tier2", "Static T2", OI_BLUE, "D", 82, False, True, (-14, 18), "right", (-8, 12), "right", True),
-        ("A10a_periodic_duty", "A10a", "#999999", "o", 46, True, False, (5, -10), "left", (5, 5), "left", True),
-        ("A10b_random_duty", "A10b", "#666666", "o", 46, True, False, (-5, -10), "right", (-5, -11), "right", True),
-        ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE, "^", 92, False, True, (-12, -16), "right", (-10, 14), "right", True),
+        ("A10a_periodic_duty", "A10a", "#999999", "o", 46, True, False, (5, -18), "left", (5, 7), "left", True),
+        ("A10b_random_duty", "A10b", "#666666", "o", 46, True, False, (-8, -12), "right", (4, -18), "left", True),
+        ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE, "^", 92, False, True, (-16, -16), "right", (-16, 16), "right", True),
         ("A11a_entropy_cal", "A11a", OI_GREEN, "o", 42, True, False, (6, -12), "left", (0, 0), "left", False),
-        ("A11b_entropy_cal_sqi", "A11b (v1.4)", OI_GREEN, "o", 80, True, False, (10, -14), "left", (10, -14), "left", True),
-        ("A11c_voi_utility", "A11c VOI", OI_SKY, "v", 76, False, False, (-26, -16), "right", (-10, -12), "right", True),
-        ("A11d_entropy_uncal", "A11d", "#009E73", "o", 40, True, False, (6, 4), "left", (7, -3), "left", True),
+        ("A11b_entropy_cal_sqi", "A11b (v1.4)", OI_GREEN, "o", 74, True, False, (10, -24), "left", (14, -18), "left", False),
+        ("A11c_voi_utility", "A11c VOI", OI_SKY, "v", 72, False, False, (-26, 20), "right", (14, 4), "left", False),
+        ("A11d_entropy_uncal", "A11d", "#009E73", "o", 40, True, False, (8, 4), "left", (7, -3), "left", False),
     ]
     for key, lbl, col, mk, sz, hol, bld, oa, haa, ob, hab, ann in cas_specs:
         if key in cas:
@@ -212,7 +214,20 @@ def _fig1_hero_pareto(
         _add_pt(
             "A11b v2 dwell\n(52.5 mJ)", v2_cas.get("mean_energy_mj_per_epoch"),
             v2_cas.get("pooled_kappa_4"), v2_cas.get("tst_mae_min"),
-            OI_GREEN, "*", 195, bold=True, off_a=(-14, 22), ha_a="right", off_b=(-18, -22), ha_b="right",
+            OI_GREEN, "s", 80, bold=False, off_a=(-2, 24), ha_a="left", off_b=(-24, -28), ha_b="right",
+        )
+
+    # Highlight v3.2 A11b_v3_sqi (50.26 mJ, 0.3241)
+    v32_clean = _safe_load_json(base_out / "v3_cascade_robust" / "v32_summary.json").get("clean_64hz_summaries", {})
+    v3_sqi = v32_clean.get("A11b_v3_sqi", {})
+    if v3_sqi:
+        v3_tst = (((stats_rep.get("method_summaries") or {}).get("A11b_v3_sqi") or {}).get("per_subject_tst_mae_min") or {}).get("mean")
+        if v3_tst is None and "A11b_v3_sqi" in mdf.index:
+            v3_tst = float(mdf.loc["A11b_v3_sqi", "tst_mae_mean_min"])
+        _add_pt(
+            "A11b v3 SQI\n(50.3 mJ)", v3_sqi.get("mj_per_ep"),
+            v3_sqi.get("pooled_k4"), v3_tst,
+            "#006B4E", "*", 235, bold=True, off_a=(-26, 12), ha_a="right", off_b=(-32, -8), ha_b="right",
         )
 
     # Full-77 HMM from method_metrics_pooled_and_subject.csv
@@ -225,8 +240,8 @@ def _fig1_hero_pareto(
 
     # Local DL baselines (exact nested keys)
     for mname, lbl, mk, hol, oa, haa, ob, hab in [
-        ("Causal1DTCN", "Causal1DTCN", "o", False, (-8, -11), "right", (-8, 6), "right"),
-        ("CNNBiGRU", "CNNBiGRU\n(SRAM FAIL)", "X", False, (8, -24), "left", (-8, -12), "right"),
+        ("Causal1DTCN", "Causal1DTCN", "o", False, (-10, -8), "right", (-10, 6), "right"),
+        ("CNNBiGRU", "CNNBiGRU\n(SRAM FAIL)", "X", False, (10, -24), "left", (-10, -12), "right"),
     ]:
         md = dl_loc.get(mname, {})
         c4 = md.get("metrics_4class_cal", {})
@@ -240,9 +255,9 @@ def _fig1_hero_pareto(
 
     # DGX raw-signal SOTA baselines (exact nested keys; generous whitespace with leader arrows)
     for mname, lbl, mk, oa, haa, ob, hab in [
-        ("SleepPPGNet_Causal_BVP", "SleepPPGNet\nBVP (>500ms)", "^", (-4, -22), "center", (-5, 8), "center"),
-        ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet\nBVP+ACC (>500ms)", "^", (0, 18), "center", (-10, 18), "center"),
-        ("STFT_UNet_BVP_ACC", "STFT-UNet\n(MCU FAIL)", "X", (4, 44), "center", (0, 9), "center"),
+        ("SleepPPGNet_Causal_BVP", "SleepPPGNet\nBVP (>500ms)", "^", (6, -24), "left", (0, 12), "center"),
+        ("SleepPPGNet_Causal_BVP_ACC", "SleepPPGNet\nBVP+ACC (>500ms)", "^", (12, 24), "center", (0, 20), "center"),
+        ("STFT_UNet_BVP_ACC", "STFT-UNet\n(MCU FAIL)", "X", (4, 42), "center", (0, 9), "center"),
     ]:
         md = dgx_m.get(mname, {})
         fd = dgx_f.get(mname, {})
@@ -256,6 +271,19 @@ def _fig1_hero_pareto(
             k4 = k4 if k4 is not None else mdf.loc[mname, "pooled_k4"]
             tst = tst if tst is not None else mdf.loc[mname, "tst_mae_mean_min"]
         _add_pt(lbl, e, k4, tst, OI_PURPLE, mk, 92, off_a=oa, ha_a=haa, off_b=ob, ha_b=hab)
+
+    # v3.3 Offline Reference: BiGRU_MultiScale_ResNet_Offline (140.18 mJ, OFFLINE_REF)
+    dgx_v3_m = _safe_load_json(base_out / "dl_baselines_v3" / "metrics_dgx_v3.json").get("models", {})
+    bigru = dgx_v3_m.get("BiGRU_MultiScale_ResNet_Offline", {})
+    if bigru:
+        c4_bg = bigru.get("metrics_4class_cal", {})
+        e_bg = ((bigru.get("mcu_footprint_and_energy") or {}).get("energy_anatomy_mj_per_epoch") or {}).get("total_mj_per_epoch")
+        k4_bg = (c4_bg.get("pooled") or {}).get("cohen_kappa")
+        tst_bg = (c4_bg.get("endpoint_mae") or {}).get("tst_min")
+        _add_pt(
+            "BiGRU Offline\n(OFFLINE_REF,\n140.2 mJ)", e_bg, k4_bg, tst_bg,
+            "#882255", "D", 95, bold=False, off_a=(-10, -24), ha_a="center", off_b=(-8, -22), ha_b="center",
+        )
 
     # Plot on BOTH panels + explicit non-overlapping annotations with thin leader arrows
     arrow_kw = dict(arrowstyle="-", color="#777777", lw=0.55, shrinkA=1, shrinkB=3, alpha=0.75)
@@ -294,45 +322,45 @@ def _fig1_hero_pareto(
     n_b_pts = sum(len(coll.get_offsets()) for coll in ax2.collections)
     assert n_b_pts >= 10, f"Fig 1 Panel B expected >=10 points, got {n_b_pts}"
 
-    ax1.set_xlim(-2.0, 102.0)
-    ax1.set_ylim(0.18, 0.375)
+    ax1.set_xlim(-2.0, 156.0)
+    ax1.set_ylim(0.18, 0.378)
     ax1.set_xlabel("Analytical Energy per 30 s Epoch (mJ/ep)\n(Subsystem only; benchtop PPK2 traces pending)")
     ax1.set_ylabel("Pooled 4-Class Cohen's $\\kappa_4$ (80,189 epochs)")
     ax1.set_title("A. Pooled $\\kappa_4$ vs. Energy Pareto Frontier")
     ax1.grid(alpha=0.25, lw=0.5)
 
-    ax2.set_xlim(-2.0, 102.0)
-    ax2.set_ylim(40.5, 59.0)
+    ax2.set_xlim(-2.0, 156.0)
+    ax2.set_ylim(40.5, 59.5)
     ax2.set_xlabel("Analytical Energy per 30 s Epoch (mJ/ep)\n(Subsystem only; benchtop PPK2 traces pending)")
     ax2.set_ylabel("TST MAE (min; lower is better)")
     ax2.set_title("B. Night-Level TST Error vs. Energy")
     ax2.grid(alpha=0.25, lw=0.5)
 
-    # Clean compact legend shared above axes (includes v2.1 duty-cycle curves!)
+    # Clean compact legend shared above axes (includes v3.2 A11b v3 SQI & v3.3 BiGRU Offline!)
     handles = [
-        Line2D([0], [0], marker="*", color="w", markerfacecolor=OI_GREEN, markersize=11, label="A11b v2 dwell"),
+        Line2D([0], [0], marker="*", color="w", markerfacecolor="#006B4E", markersize=11, label="A11b v3 SQI"),
+        Line2D([0], [0], marker="s", color="w", markerfacecolor=OI_GREEN, markersize=7, label="A11b v2 dwell"),
         Line2D([0], [0], marker="^", color="w", markerfacecolor=OI_ORANGE, markersize=8, label="A10c B=6"),
         Line2D([0], [0], marker="D", color="w", markerfacecolor=OI_BLUE, markersize=7, label="Static T2 (NSGA-II)"),
         Line2D([0], [0], marker="P", color="w", markerfacecolor=OI_BLACK, markersize=8, label="Full-77 HMM"),
         Line2D([0], [0], marker="o", color="w", markerfacecolor=OI_VERMILION, markersize=7, label="Local DL"),
         Line2D([0], [0], marker="^", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="DGX (>500ms FAIL)"),
+        Line2D([0], [0], marker="D", color="w", markerfacecolor="#882255", markersize=7, label="BiGRU OFFLINE_REF"),
         Line2D([0], [0], marker="X", color="w", markerfacecolor=OI_PURPLE, markersize=8, label="MCU Mem FAIL"),
         Line2D([0], [0], color=OI_GREEN, ls="-", lw=1.6, label="A11b v2 curve"),
         Line2D([0], [0], color=OI_ORANGE, ls="-.", lw=1.25, label="A10c B=6 curve"),
         Line2D([0], [0], color=OI_SKY, ls=":", lw=1.2, label="Periodic B=60"),
-        Line2D([0], [0], color=OI_GREY, ls=":", lw=1.0, label="Periodic B=12"),
-        Line2D([0], [0], color="#AAAAAA", ls="--", lw=1.0, label="Random Bernoulli"),
     ]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.01), ncol=6, fontsize=6.8, frameon=True)
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.01), ncol=6, fontsize=6.6, frameon=True)
 
-    # Top axis: projected battery nights (150 mAh LiPo, +0 uW floor)
+    # Top axis: projected sleep-recording nights only (150 mAh LiPo, +0 uW floor)
     for ax in (ax1, ax2):
         ax_top = ax.twiny()
         ax_top.set_xlim(ax.get_xlim())
-        ticks = [10, 30, 55, 80, 95]
+        ticks = [15, 40, 70, 100, 140]
         ax_top.set_xticks(ticks)
         ax_top.set_xticklabels([f"{_battery_nights(t):.0f}n" for t in ticks], fontsize=7)
-        ax_top.set_xlabel("Proj. nights (150 mAh LiPo, +0 $\\mu$W floor)", fontsize=7.5)
+        ax_top.set_xlabel("Sleep-recording nights only (150 mAh LiPo, +0 $\\mu$W floor)", fontsize=7.5)
 
     fig.suptitle(
         "Fig 1. DREAMT Energy–Accuracy Pareto Frontier & Optical Activation Cliff (N=100, 80,189 epochs)",
@@ -370,54 +398,80 @@ def _fig2_energy_anatomy(base_out: Path, fig_dir: Path) -> dict[str, Any]:
          .get("energy_anatomy_mj_per_epoch") or {}).get("classifier_inference_mj", 4.447)
     )
 
+    v33_m = _safe_load_json(base_out / "dl_baselines_v3" / "metrics_dgx_v3.json").get("models", {})
+    bigru_inf = float(
+        ((v33_m.get("BiGRU_MultiScale_ResNet_Offline") or {}).get("mcu_footprint_and_energy") or {})
+        .get("energy_anatomy_mj_per_epoch", {}).get("classifier_inference_mj", 62.434)
+    )
+    v32_c25 = (_safe_load_json(base_out / "v3_cascade_robust" / "v32_summary.json").get("check_25hz_dropout") or {}).get("scenarios", {}).get("clean", {})
+    v3_25_lin = float((v32_c25.get("A11b_v3_sqi") or {}).get("energy_linear_mj_per_ep", 24.60))
+    v3_25_cons = float((v32_c25.get("A11b_v3_sqi") or {}).get("energy_conservative_mj_per_ep", 41.59))
+    t2_25_lin = float((v32_c25.get("static_tier2") or {}).get("energy_linear_mj_per_ep", 38.06))
+    t2_25_cons = float((v32_c25.get("static_tier2") or {}).get("energy_conservative_mj_per_ep", 65.58))
+
     bars = [
-        ("A11b v2 dwell\n25 Hz PPG", {"opt": 22.74, "lp": 2.10, "dsp": 0.08, "feat": 0.03, "inf": 0.68}, "v2.4 (-51.6%)"),
-        ("Non-Optical\n(Tier 1)", _row("non_optical"), ""),
-        ("A10c B=6\n(63.3% T2)", {"opt": 49.00, "lp": 2.13, "dsp": 0.09, "feat": 0.03, "inf": 0.44}, ""),
-        ("A11b v2 dwell\n64 Hz (52.5)", {"opt": 49.40, "lp": 2.25, "dsp": 0.10, "feat": 0.03, "inf": 0.68}, ""),
-        ("Static T2\n(NSGA-II)", {"opt": 77.40, "lp": 2.47, "dsp": 0.14, "feat": 0.04, "inf": 0.24}, ""),
-        ("Full-77\nLightGBM", _row("full_set"), ""),
-        ("Causal1DTCN\n(INT8)", {
-            "opt": 77.40, "lp": 4.077, "dsp": 0.142, "feat": 0.042, "inf": tcn_inf + 0.24,
-        }, ""),
+        ("A11b v3 SQI\n25 Hz PPG", {"opt": 21.84, "lp": 2.05, "dsp": 0.08, "feat": 0.03, "inf": 0.60}, f"Cons {v3_25_cons:.1f} /\nLin {v3_25_lin:.1f}", (v3_25_lin, v3_25_cons)),
+        ("Static T2\n25 Hz PPG", {"opt": 35.17, "lp": 2.47, "dsp": 0.14, "feat": 0.04, "inf": 0.24}, f"Cons {t2_25_cons:.1f} /\nLin {t2_25_lin:.1f}", (t2_25_lin, t2_25_cons)),
+        ("Non-Optical\n(Tier 1)", _row("non_optical"), "", None),
+        ("A11b v3 SQI\n64 Hz (50.3)", {"opt": 47.20, "lp": 2.25, "dsp": 0.10, "feat": 0.03, "inf": 0.68}, "v3.2 best\nburst CVaR", None),
+        ("A10c B=6\n64 Hz (53.7)", {"opt": 50.90, "lp": 2.23, "dsp": 0.10, "feat": 0.03, "inf": 0.47}, "", None),
+        ("Static T2\n64 Hz (80.3)", {"opt": 77.40, "lp": 2.47, "dsp": 0.14, "feat": 0.04, "inf": 0.24}, "", None),
+        ("Full-77\nLightGBM", _row("full_set"), "", None),
         ("SleepPPGNet\nCausal Wtd", {
             "opt": 77.40, "lp": 0.108, "dsp": 0.0, "feat": 0.0, "inf": ppg_inf + 0.24,
-        }, "Lat>500ms"),
-        ("STFT-UNet\nWtd (v2.3)", {
-            "opt": 77.40, "lp": 0.108, "dsp": 0.147, "feat": 0.0, "inf": unet_inf + 0.24,
-        }, "MCU FAIL"),
+        }, "Lat>500ms", None),
+        ("BiGRU Offline\n(v3.3 REF)", {
+            "opt": 77.40, "lp": 0.108, "dsp": 0.0, "feat": 0.0, "inf": bigru_inf + 0.24,
+        }, "OFFLINE_REF\nMCU FAIL", None),
     ]
     labels = [b[0] for b in bars]
     tags = [b[2] for b in bars]
+    bands = [b[3] for b in bars]
     x = np.arange(len(labels))
     comps = [
-        ("opt", "Optical PPG LED+AFE", OI_VERMILION),
+        ("opt", "Optical PPG LED+AFE (Linear at 25 Hz)", OI_VERMILION),
         ("lp", "Low-Power Sensors", OI_SKY),
         ("dsp", "Shared DSP", OI_BLUE),
         ("feat", "Marginal Features", OI_ORANGE),
         ("inf", "Classifier Inf. + Idle", OI_PURPLE),
     ]
-    fig, ax = plt.subplots(figsize=(11.2, 4.7))
+    fig, ax = plt.subplots(figsize=(12.2, 5.0))
     bottom = np.zeros(len(labels))
     for k, lbl, col in comps:
         vals = np.array([b[1][k] for b in bars], dtype=np.float64)
-        ax.bar(x, vals, bottom=bottom, label=lbl, color=col, width=0.66, edgecolor="white", linewidth=0.6)
+        ax.bar(x, vals, bottom=bottom, label=lbl, color=col, width=0.64, edgecolor="white", linewidth=0.6)
         bottom += vals
 
-    for i, (tot, tag) in enumerate(zip(bottom, tags)):
-        ax.text(i, tot + 1.3, f"{tot:.1f}", ha="center", va="bottom", fontsize=7.6, fontweight="bold")
+    # Overlay Conservative (-19% AFE floor) vs Linear range extensions on 25 Hz bars
+    band_added = False
+    for i, band in enumerate(bands):
+        if band is not None:
+            lin_v, cons_v = band
+            ax.bar(
+                i, cons_v - lin_v, bottom=lin_v, width=0.64,
+                facecolor="none", edgecolor=OI_BLACK, hatch="///", linewidth=1.0,
+                label="Conservative AFE floor (-19% band)" if not band_added else None,
+            )
+            band_added = True
+
+    for i, (tot, tag, band) in enumerate(zip(bottom, tags, bands)):
+        top_y = band[1] if band is not None else tot
+        val_txt = f"{band[0]:.1f}–{band[1]:.1f}" if band is not None else f"{tot:.1f}"
+        ax.text(i, top_y + 1.5, val_txt, ha="center", va="bottom", fontsize=7.2, fontweight="bold")
         if tag:
+            col_t = OI_GREEN if "v3.2" in tag else (OI_BLUE if band is not None else OI_VERMILION)
+            bg_t = "#ECFDF5" if "v3.2" in tag else ("#EEF6FC" if band is not None else "#FFF0EB")
             ax.text(
-                i, tot + 5.6, tag, ha="center", va="bottom", fontsize=6.5, fontweight="bold",
-                color=OI_VERMILION, bbox=dict(boxstyle="round,pad=0.18", facecolor="#FFF0EB", edgecolor=OI_VERMILION, lw=0.6),
+                i, top_y + 7.2, tag, ha="center", va="bottom", fontsize=6.0, fontweight="bold",
+                color=col_t, bbox=dict(boxstyle="round,pad=0.18", facecolor=bg_t, edgecolor=col_t, lw=0.6),
             )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=8)
-    ax.set_ylim(0, 114)
+    ax.set_xticklabels(labels, fontsize=7.6)
+    ax.set_ylim(0, 168)
     ax.set_ylabel("Energy per 30 s Epoch (mJ/ep)")
-    ax.set_title("Fig 2. Stacked 5-Component Energy Anatomy\n(Analytical Estimate; Benchtop PPK2 Traces Pending)", fontweight="bold")
-    ax.legend(loc="upper left", ncol=3, frameon=True)
+    ax.set_title("Fig 2. Stacked 5-Component Energy Anatomy & 25 Hz Conservative/Linear Bands\n(Analytical Estimate; Benchtop PPK2 Traces Pending)", fontweight="bold")
+    ax.legend(loc="upper left", ncol=3, frameon=True, fontsize=7.0)
     ax.grid(axis="y", alpha=0.25, lw=0.5)
     fig.tight_layout()
     return _save_fig(fig, fig_dir, "fig2_energy_anatomy", 2)
@@ -700,32 +754,46 @@ def _fig6_equity_forest(base_out: Path, stats_rep: dict[str, Any], fig_dir: Path
 
     ax1.set_yticks(y)
     ax1.set_yticklabels(labels, fontsize=8)
-    ax1.set_ylim(-2.1, len(labels) - 0.25)
+    ax1.set_ylim(-2.85, len(labels) - 0.25)
     ax1.set_xlabel("Mean Paired $\\Delta\\kappa_4$ (A11b $-$ Static T2, 95% Subject Bootstrap CI)")
     ax1.set_title("A. Subgroup Accuracy Delta Forest Plot (Patient Subgroups)")
-    ax1.legend(loc="lower left", fontsize=6.9, frameon=True)
+    ax1.legend(loc="lower left", fontsize=6.6, frameon=True)
     ax1.grid(axis="x", alpha=0.25, lw=0.5)
 
-    # Annotate formal Sex x Method and OSA x Method interaction p-values in dedicated bottom whitespace
-    it_v14 = (stats_rep.get("subgroup_interaction_tests") or {}).get("A11b_entropy_cal_sqi_minus_static_tier2") or {}
-    it_lbl = "A11b v1.4 $-$ Static T2"
-    if not it_v14:
-        it_v14 = (stats_rep.get("subgroup_interaction_tests") or {}).get("A11b_v2_dwell_minus_static_tier2") or {}
-        it_lbl = "A11b v2 dwell $-$ Static T2"
-    sex_c = ((it_v14.get("sex_x_method") or {}).get("contrast")) or {}
-    osa_c = ((it_v14.get("osa_x_method") or {}).get("contrast")) or {}
+    # Annotate formal Sex x Method and OSA x Method interaction effect sizes + 95% CIs in dedicated bottom whitespace
+    it_all = stats_rep.get("subgroup_interaction_tests") or {}
+    it_key = "A11b_v3_sqi_minus_static_tier2" if "A11b_v3_sqi_minus_static_tier2" in it_all else (
+        "A11b_entropy_cal_sqi_minus_static_tier2" if "A11b_entropy_cal_sqi_minus_static_tier2" in it_all else "A11b_v2_dwell_minus_static_tier2"
+    )
+    it_lbl_map = {
+        "A11b_v3_sqi_minus_static_tier2": "A11b v3 SQI $-$ Static T2",
+        "A11b_entropy_cal_sqi_minus_static_tier2": "A11b v1.4 $-$ Static T2",
+        "A11b_v2_dwell_minus_static_tier2": "A11b v2 dwell $-$ Static T2",
+    }
+    it_blk = it_all.get(it_key) or {}
+    it_lbl = it_lbl_map.get(it_key, it_key)
+    sex_c = ((it_blk.get("sex_x_method") or {}).get("contrast")) or {}
+    osa_c = ((it_blk.get("osa_x_method") or {}).get("contrast")) or {}
     if sex_c or osa_c:
-        parts_it = []
-        if sex_c and sex_c.get("perm_p_value") is not None:
-            parts_it.append(f"Sex$\\times$Method: $p_{{\\mathrm{{perm}}}}={sex_c['perm_p_value']:.3f}$")
-        if osa_c and osa_c.get("perm_p_value") is not None:
-            parts_it.append(f"OSA$\\times$Method: $p_{{\\mathrm{{perm}}}}={osa_c['perm_p_value']:.3f}$")
-        if parts_it:
-            ax1.text(
-                0.985, 0.03, f"Interaction ({it_lbl}):\n" + "  |  ".join(parts_it),
-                transform=ax1.transAxes, ha="right", va="bottom", fontsize=6.5,
-                bbox=dict(boxstyle="round,pad=0.26", facecolor="#F8F9FA", edgecolor=OI_GREY, alpha=0.95, lw=0.6),
+        lines_it = [f"Interaction ({it_lbl}): no interaction detected*"]
+        if sex_c and sex_c.get("diff_of_diff_mean") is not None:
+            sci = sex_c.get("ci95_diff_of_diff") or [0.0, 0.0]
+            lines_it.append(
+                f"Sex$\\times$Method: $\\Delta$={sex_c['diff_of_diff_mean']:+.3f} "
+                f"[{sci[0]:+.3f},{sci[1]:+.3f}], $p_{{\\mathrm{{perm}}}}$={sex_c['perm_p_value']:.3f}"
             )
+        if osa_c and osa_c.get("diff_of_diff_mean") is not None:
+            oci = osa_c.get("ci95_diff_of_diff") or [0.0, 0.0]
+            lines_it.append(
+                f"OSA$\\times$Method: $\\Delta$={osa_c['diff_of_diff_mean']:+.3f} "
+                f"[{oci[0]:+.3f},{oci[1]:+.3f}], $p_{{\\mathrm{{perm}}}}$={osa_c['perm_p_value']:.3f}"
+            )
+        lines_it.append("*Underpowered for small subgroup effects.")
+        ax1.text(
+            0.985, 0.025, "\n".join(lines_it),
+            transform=ax1.transAxes, ha="right", va="bottom", fontsize=5.8,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="#F8F9FA", edgecolor=OI_GREY, alpha=0.95, lw=0.6),
+        )
 
     # Panel B: Grouped bars (mean ± SEM) PPG Duty Cycle % across the 4 exact ordered AHI bins
     ahi_raw = ["normal_lt5", "mild_5_15", "moderate_15_30", "severe_ge30"]
@@ -829,20 +897,24 @@ def _fig8_stats_robustness(
     stats_rep: dict[str, Any],
     fig_dir: Path,
 ) -> dict[str, Any]:
-    fig, axes = plt.subplots(1, 3, figsize=(12.8, 4.4), gridspec_kw={"width_ratios": [1.35, 1.15, 1.1]})
+    fig, axes = plt.subplots(1, 3, figsize=(13.6, 5.0), gridspec_kw={"width_ratios": [1.4, 1.15, 1.18]})
 
-    # Panel A: Clean names + Demšar-style CD clique bars (includes v2.1 A11b_v2_dwell & v2.3 DL)
+    # Panel A: Clean names + Demšar-style CD clique bars (includes v3.2 A11b_v3_sqi & v3.3 DL!)
     pretty = {
         "static_tier2": "Static T2 (NSGA-II)",
         "STFT_UNet_BVP_ACC": "STFT-UNet (MCU FAIL)",
         "STFT_UNet_Weighted": "STFT-UNet Wtd (v2.3)",
+        "STFT_UNet_v3_Tuned": "STFT-UNet v3 (MF1)",
         "Full77_lgbm_cal_hmm_fwd": "Full-77 HMM",
+        "A11b_v3_sqi": "A11b v3 SQI (50.3 mJ)",
         "A11b_v2_dwell": "A11b v2 dwell (52.5 mJ)",
         "A11b_entropy_cal_sqi": "A11b v1.4 Cascade",
         "CNNBiGRU": "CNNBiGRU (SRAM FAIL)",
         "A10c_time_of_night_b6": "A10c B=6",
         "SleepPPGNet_NonCausal_BVP_ACC": "SleepPPGNet NonCausal",
         "SleepPPGNet_Causal_Weighted": "SleepPPGNet Wtd (v2.3)",
+        "SleepPPGNet_Causal_v3_Tuned": "SleepPPGNet v3 (MF1)",
+        "BiGRU_MultiScale_ResNet_Offline": "BiGRU Offline (v3.3 REF)",
         "SleepPPGNet_Causal_BVP_ACC": "SleepPPGNet BVP+ACC",
         "static_tier0": "Static T0 (ACC)",
         "static_tier1": "Static T1 (Non-Opt)",
@@ -858,16 +930,23 @@ def _fig8_stats_robustness(
         vals = [float(v) for _, v in items]
         y = np.arange(len(labels))[::-1]
         bar_cols = [
-            OI_GREEN if "A11b" in k else (OI_BLUE if k == "static_tier2" else (OI_ORANGE if "A10c" in k else OI_SKY))
+            "#006B4E" if k == "A11b_v3_sqi"
+            else (OI_GREEN if "A11b" in k
+                  else (OI_BLUE if k == "static_tier2"
+                        else (OI_ORANGE if "A10c" in k
+                              else ("#882255" if "BiGRU_MultiScale" in k else OI_SKY))))
             for k, _ in items
         ]
-        axes[0].barh(y, vals, color=bar_cols, height=0.68, edgecolor="white")
-        # Draw Demšar CD reference bar + indistinguishable brackets vs static_tier2 and A11b
-        axes[0].plot([1.0, 1.0 + cd], [len(labels) - 0.15, len(labels) - 0.15], color=OI_BLACK, lw=2.0)
-        axes[0].plot([1.0, 1.0], [len(labels) - 0.30, len(labels)], color=OI_BLACK, lw=1.4)
-        axes[0].plot([1.0 + cd, 1.0 + cd], [len(labels) - 0.30, len(labels)], color=OI_BLACK, lw=1.4)
-        axes[0].text(1.0 + cd / 2.0, len(labels) + 0.05, f"CD = {cd:.2f}", ha="center", va="bottom", fontsize=7.0, fontweight="bold")
-        for anchor, x_off, col, c_lbl in [("static_tier2", 0.28, OI_BLUE, "T2"), ("A11b_entropy_cal_sqi", 1.15, OI_GREEN, "A11b")]:
+        axes[0].barh(y, vals, color=bar_cols, height=0.70, edgecolor="white")
+        # Draw Demšar CD reference bar + indistinguishable brackets vs static_tier2 and A11b_v3_sqi
+        axes[0].plot([1.0, 1.0 + cd], [len(labels) - 0.12, len(labels) - 0.12], color=OI_BLACK, lw=2.0)
+        axes[0].plot([1.0, 1.0], [len(labels) - 0.30, len(labels) + 0.05], color=OI_BLACK, lw=1.4)
+        axes[0].plot([1.0 + cd, 1.0 + cd], [len(labels) - 0.30, len(labels) + 0.05], color=OI_BLACK, lw=1.4)
+        axes[0].text(1.0 + cd / 2.0, len(labels) + 0.12, f"CD = {cd:.2f}", ha="center", va="bottom", fontsize=6.8, fontweight="bold")
+        for anchor, x_off, col, c_lbl in [
+            ("static_tier2", 0.35, OI_BLUE, "T2"),
+            ("A11b_v3_sqi" if "A11b_v3_sqi" in ranks else "A11b_entropy_cal_sqi", 1.35, "#006B4E", "v3"),
+        ]:
             if anchor in ranks:
                 ar = float(ranks[anchor])
                 mem = [i for i, (_, rv) in enumerate(items) if abs(float(rv) - ar) <= cd]
@@ -877,81 +956,104 @@ def _fig8_stats_robustness(
                     xp = max(vals) + x_off
                     axes[0].plot([xp, xp], [y_lo, y_hi], color=col, lw=2.5, solid_capstyle="round")
                     axes[0].text(xp, y_hi + 0.18, c_lbl, ha="center", va="bottom", fontsize=6.0, color=col, fontweight="bold")
-        axes[0].set_xlim(0, max(vals) + 1.85)
-        axes[0].set_ylim(-0.6, len(labels) + 0.70)
+        axes[0].set_xlim(0, max(vals) + 2.35)
+        axes[0].set_ylim(-0.6, len(labels) + 0.85)
         axes[0].set_yticks(y)
-        axes[0].set_yticklabels(labels, fontsize=7.0)
+        axes[0].set_yticklabels(labels, fontsize=6.5)
         axes[0].set_xlabel("Mean Friedman Rank (1 = best)")
-        axes[0].set_title(f"A. Friedman Ranks & CD Cliques\n($p = {fr.get('p_value', 0):.2e}$)")
+        axes[0].set_title(f"A. Friedman Ranks & CD Cliques\n($k={len(labels)}$, $p = {fr.get('p_value', 0):.2e}$)")
 
-    # Panel B: Robustness CVaR-10% (A11b v2 dwell plotted ONLY on verified 20% PPG & 20% Motion+Drift keys!)
-    rob = _safe_load_json(base_out / "cascade" / "robustness_audit.json").get("scenarios", {})
-    v2_cas_b = _safe_load_json(base_out / "cascade_v2" / "v2_cascade_summary.json").get("a11b_v2_dwell_60pct", {})
+    # Panel B: v3.2 Unified Corruption CVaR-10% (20% Burst vs Honest 20% i.i.d. vs 20% Motion+Drift)
+    cs32 = _safe_load_json(base_out / "v3_cascade_robust" / "v32_summary.json").get("corruption_stress_suite", {})
     sc_specs = [
-        ("ppg_dropout_10pct", "PPG\n10%"),
-        ("ppg_dropout_20pct", "PPG\n20%"),
-        ("motion_burst_and_drift_10pct", "Motion\n10%"),
-        ("motion_burst_and_drift_20pct", "Motion+Drift\n20%"),
+        ("burst_ppg_dropout_20pct", "Burst PPG\n20%"),
+        ("iid_ppg_dropout_20pct", "i.i.d. PPG\n20% (honest)"),
+        ("motion_drift_20pct", "Motion+Drift\n20%"),
     ]
     x = np.arange(len(sc_specs))
-    w = 0.21
-    for i, (pol, lbl, col) in enumerate([
-        ("static_tier2", "Static T2", OI_BLUE),
+    w = 0.25
+    pol_specs = [
         ("A10c_time_of_night_b6", "A10c B=6", OI_ORANGE),
-        ("A11b_entropy_cal_sqi", "A11b v1.4", OI_SKY),
-    ]):
-        ys = [float(((rob.get(sc) or {}).get(pol) or {}).get("k4_drop_cvar10", 0.0)) for sc, _ in sc_specs]
-        axes[1].bar(x + (i - 1.5) * w, ys, width=w, color=col, edgecolor="white", label=lbl)
-    if v2_cas_b:
-        v2_pts = []
-        if "cvar10_ppg_drop_20" in v2_cas_b:
-            v2_pts.append((1, float(v2_cas_b["cvar10_ppg_drop_20"])))
-        if "cvar10_motion_drift_20" in v2_cas_b:
-            v2_pts.append((3, float(v2_cas_b["cvar10_motion_drift_20"])))
-        assert v2_pts, "Fig 8B missing v2.1 CVaR-10% keys in a11b_v2_dwell_60pct"
-        axes[1].bar(
-            [xi + 1.5 * w for xi, _ in v2_pts],
-            [yi for _, yi in v2_pts],
-            width=w, color=OI_GREEN, edgecolor="white", label="A11b v2 dwell (20% only)",
-        )
+        ("A11b_v2_dwell", "A11b v2 dwell", OI_SKY),
+        ("A11b_v3_sqi", "A11b v3 SQI", "#006B4E"),
+    ]
+    assert cs32, "Fig 8B missing corruption_stress_suite in v32_summary.json"
+    all_cvar_vals: list[float] = []
+    for i, (pol, lbl, col) in enumerate(pol_specs):
+        ys = [float(((cs32.get(sc) or {}).get(pol) or {}).get("cvar10_delta_k4", 0.0)) for sc, _ in sc_specs]
+        all_cvar_vals.extend(ys)
+        bars_b = axes[1].bar(x + (i - 1.0) * w, ys, width=w, color=col, edgecolor="white", label=lbl)
+        for rect, val in zip(bars_b, ys):
+            axes[1].text(
+                rect.get_x() + rect.get_width() / 2.0, val - 0.004,
+                f"{val:.3f}", ha="center", va="top", fontsize=5.3, rotation=90, fontweight="bold",
+            )
     axes[1].axhline(0.0, color="k", lw=0.8)
-    axes[1].set_ylim(-0.130, 0.004)
+    axes[1].set_ylim(min(all_cvar_vals) - 0.048, 0.006)
     axes[1].set_xticks(x)
     axes[1].set_xticklabels([lbl for _, lbl in sc_specs], fontsize=7.4)
     axes[1].set_ylabel("CVaR-10% $\\Delta\\kappa_4$ Drop")
-    axes[1].set_title("B. Multi-Modal Dropout CVaR-10%\n(Honest v2.1 Dwell Trade-Off)")
-    axes[1].legend(loc="lower left", fontsize=5.8, frameon=True)
+    axes[1].set_title("B. 20% Corruption CVaR-10%\n(Burst Win vs. Honest i.i.d. Trade-Off)")
+    axes[1].legend(loc="lower right", fontsize=6.2, frameon=True)
     axes[1].grid(axis="y", alpha=0.25, lw=0.5)
 
-    # Panel C: v2.2 Equal-Budget MOFS Hypervolume Comparison (CAFS-inspired & Random 25,920)
-    ind_p = base_out / "search_v2" / "mofs_v2_indicators.csv"
-    if ind_p.is_file():
-        ind_df = pd.read_csv(ind_p)
-        keep_m = ["moead", "nsga2", "random_eq25920", "greedy_dag_alpha", "cafs_greedy", "mi_topk", "mrmr"]
-        sub_m = ind_df[ind_df["method"].isin(keep_m)].copy()
-        sub_m["order"] = sub_m["method"].apply(lambda s: keep_m.index(s))
-        sub_m = sub_m.sort_values("order")
-        short_lbl = {
-            "moead": "MOEA/D", "nsga2": "NSGA-II", "random_eq25920": "Rand-25.9k",
-            "greedy_dag_alpha": "Greedy-DAG", "cafs_greedy": "CAFS", "mi_topk": "MI", "mrmr": "mRMR",
-        }
-        ym = np.arange(len(sub_m))[::-1]
-        cols_m = [
-            OI_BLUE if m in ("moead", "nsga2") else (OI_ORANGE if m == "random_eq25920" else OI_GREY)
-            for m in sub_m["method"]
-        ]
-        axes[2].barh(ym, sub_m["hv_mean"], xerr=sub_m["hv_std"], color=cols_m, height=0.65, edgecolor="white", capsize=2.5)
-        axes[2].set_yticks(ym)
-        axes[2].set_yticklabels([short_lbl.get(m, m) for m in sub_m["method"]], fontsize=7.5)
-        axes[2].set_xlabel("Unified 3D HV Mean $\\pm$ SD (ref=[1,1.5,1.05])")
-        axes[2].set_title("C. v2.2 Equal-Budget MOFS & CAFS")
-        axes[2].grid(axis="x", alpha=0.25, lw=0.5)
-    else:
-        axes[2].text(0.5, 0.5, "No mofs_v2_indicators.csv", ha="center", va="center", transform=axes[2].transAxes)
-        axes[2].set_title("C. v2.2 MOFS Comparison")
+    # Panel C: Exploratory Paired Δκ₄ (Mean & Median + 95% Subject Bootstrap CI) vs -0.02 Margin
+    ni_map = stats_rep.get("primary_non_inferiority") or {}
+    p_v3_a10c = (stats_rep.get("paired_verdict_a11b_v3_sqi_vs_a10c") or {})
+    ci_specs: list[tuple[str, float, float, float, float, str]] = []
+    for k_ni, lbl in [
+        ("A11b_v3_sqi_vs_Full77_lgbm_cal_hmm_fwd", "v3 SQI − Full-77"),
+        ("A11b_v3_sqi_vs_static_tier2", "v3 SQI − Static T2"),
+        ("A11b_v2_dwell_vs_Full77_lgbm_cal_hmm_fwd", "v2 dwell − Full-77"),
+        ("A11b_v2_dwell_vs_static_tier2", "v2 dwell − Static T2"),
+    ]:
+        d = ni_map.get(k_ni)
+        if d and d.get("mean_delta_kappa4") is not None and d.get("ci95_mean_delta_kappa4"):
+            lo, hi = d["ci95_mean_delta_kappa4"]
+            ci_specs.append((lbl, float(d["mean_delta_kappa4"]), float(d["median_delta_kappa4"]), float(lo), float(hi), OI_BLUE))
+    c_clean = p_v3_a10c.get("clean_64hz_k4") or {}
+    if c_clean.get("mean_diff") is not None:
+        ci_specs.append((
+            "v3 SQI − A10c (clean)",
+            float(c_clean["mean_diff"]),
+            float("nan"),
+            float(c_clean["ci95_low"]),
+            float(c_clean["ci95_high"]),
+            OI_ORANGE,
+        ))
+    c_b20 = p_v3_a10c.get("burst_dropout_20pct_delta_k4") or {}
+    if c_b20.get("mean_diff") is not None:
+        ci_specs.append((
+            "v3 SQI − A10c (burst20)",
+            float(c_b20["mean_diff"]),
+            float("nan"),
+            float(c_b20["ci95_low"]),
+            float(c_b20["ci95_high"]),
+            "#006B4E",
+        ))
+    assert ci_specs, "Fig 8C missing paired CI data"
+    yc = np.arange(len(ci_specs))[::-1]
+    axes[2].axvline(0.0, color=OI_BLACK, lw=0.8)
+    axes[2].axvline(-0.02, color=OI_VERMILION, ls="--", lw=1.1, label="Exploratory NI ($-0.02$)")
+    for yi, (lbl, m, med, lo, hi, col) in zip(yc, ci_specs):
+        axes[2].errorbar(
+            m, yi, xerr=[[m - lo], [hi - m]], fmt="o", color=col, ecolor=col,
+            elinewidth=1.8, capsize=3.5, markersize=5.8, zorder=4,
+            label="Mean ± 95% CI" if yi == yc[0] else None,
+        )
+        if math.isfinite(med):
+            axes[2].scatter(med, yi, marker="d", s=34, color=OI_VERMILION, zorder=5,
+                            label="Median Δκ₄" if yi == yc[0] else None)
+    axes[2].set_yticks(yc)
+    axes[2].set_yticklabels([s[0] for s in ci_specs], fontsize=6.9)
+    axes[2].set_xlim(-0.042, 0.036)
+    axes[2].set_xlabel("Paired Subject $\\Delta\\kappa_4$ (95% Bootstrap CI)")
+    axes[2].set_title("C. Exploratory Paired $\\Delta\\kappa_4$ vs. $-0.02$\n(Confirmatory Lock: MESA v4.2)")
+    axes[2].legend(loc="lower left", fontsize=5.8, frameon=True)
+    axes[2].grid(axis="x", alpha=0.25, lw=0.5)
 
     mesa_lbl = str(stats_rep.get("mesa_status", "PENDING")).replace(" MESA)", ")")
-    fig.suptitle(f"Fig 8. Statistics, Robustness & v2.2 MOFS (MESA: {mesa_lbl})", fontsize=11, fontweight="bold")
+    fig.suptitle(f"Fig 8. Statistics, Burst/i.i.d. Robustness & Exploratory NI (DREAMT N=100; MESA: {mesa_lbl})", fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     return _save_fig(fig, fig_dir, "fig8_stats_robustness", 8)
 

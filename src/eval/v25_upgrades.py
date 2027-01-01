@@ -653,3 +653,145 @@ def reconstruct_static_tier_oof(
         return None
     res = pd.concat(parts, ignore_index=True).sort_values(["subject_id", "epoch_idx"]).reset_index(drop=True)
     return res
+
+
+EXPLORATORY_NI_LABEL = (
+    "exploratory on DREAMT (design refined on same 5 folds; "
+    "nested inner-fold D_min delta = -0.00631); "
+    "confirmatory lock reserved for MESA v4.2"
+)
+
+INTERACTION_NS_PHRASE = (
+    "no statistically significant interaction detected "
+    "(underpowered for small subgroup effects)"
+)
+
+
+def compute_exploratory_ni_result(
+    cand: np.ndarray,
+    ref: np.ndarray,
+    *,
+    margin: float = -0.02,
+    n_boot: int = 5000,
+    seed: int = 42,
+    nested_dmin_delta: float | None = -0.00631,
+) -> dict[str, Any]:
+    """Exploratory paired subject-level non-inferiority summary (mean AND median + 95% CI lower bounds).
+
+    Explicitly labeled exploratory on DREAMT because cascade design choices were refined
+    on the same 5 folds; confirmatory hypothesis lock is reserved for MESA v4.2.
+    """
+    a = np.asarray(cand, dtype=np.float64)
+    b = np.asarray(ref, dtype=np.float64)
+    mask = np.isfinite(a) & np.isfinite(b)
+    d = a[mask] - b[mask]
+    if d.size < 3:
+        return {
+            "margin_label": EXPLORATORY_NI_LABEL,
+            "margin_kappa4": float(margin),
+            "nested_dmin_delta_vs_fixed40": nested_dmin_delta,
+            "n_subjects": int(d.size),
+            "mean_delta_kappa4": None,
+            "median_delta_kappa4": None,
+            "ci95_mean_delta_kappa4": [None, None],
+            "ci95_median_delta_kappa4": [None, None],
+            "ci95_mean_lower_bound": None,
+            "ci95_median_lower_bound": None,
+            "ni_p_value_one_sided": None,
+            "ni_pass_alpha_005": False,
+            "ni_pass_mean_ci_lower": False,
+            "ni_pass_median_ci_lower": False,
+        }
+    ci_m_lo, ci_m_hi = _bootstrap_stat_ci(d, np.mean, n_boot=n_boot, seed=seed)
+    ci_med_lo, ci_med_hi = _bootstrap_stat_ci(d, np.median, n_boot=n_boot, seed=seed + 17)
+    shifted = d - float(margin)
+    if np.all(shifted == 0.0):
+        p_ni = 1.0
+    else:
+        p_ni = float(stats.wilcoxon(shifted, alternative="greater", zero_method="wilcox").pvalue)
+    pass_med_ci = bool(math.isfinite(ci_med_lo) and ci_med_lo > float(margin))
+    pass_mean_ci = bool(math.isfinite(ci_m_lo) and ci_m_lo > float(margin))
+    return {
+        "margin_label": EXPLORATORY_NI_LABEL,
+        "margin_kappa4": float(margin),
+        "nested_dmin_delta_vs_fixed40": nested_dmin_delta,
+        "n_subjects": int(d.size),
+        "mean_delta_kappa4": round(float(np.mean(d)), 5),
+        "median_delta_kappa4": round(float(np.median(d)), 5),
+        "ci95_mean_delta_kappa4": [_round_or_none(ci_m_lo, 5), _round_or_none(ci_m_hi, 5)],
+        "ci95_median_delta_kappa4": [_round_or_none(ci_med_lo, 5), _round_or_none(ci_med_hi, 5)],
+        "ci95_mean_lower_bound": _round_or_none(ci_m_lo, 5),
+        "ci95_median_lower_bound": _round_or_none(ci_med_lo, 5),
+        "ni_p_value_one_sided": p_ni,
+        "ni_pass_alpha_005": bool(p_ni < 0.05 and pass_med_ci),
+        "ni_pass_mean_ci_lower": pass_mean_ci,
+        "ni_pass_median_ci_lower": pass_med_ci,
+    }
+
+
+def format_interaction_summary(interaction_block: dict[str, Any], label: str) -> str:
+    """Format interaction effect size + 95% bootstrap CI with honest power framing."""
+    c = (interaction_block or {}).get("contrast") or {}
+    if not c or c.get("diff_of_diff_mean") is None:
+        return f"{label}: unavailable"
+    diff = float(c["diff_of_diff_mean"])
+    ci = c.get("ci95_diff_of_diff") or [None, None]
+    p_perm = c.get("perm_p_value")
+    ci_str = (
+        f"[{float(ci[0]):+.4f}, {float(ci[1]):+.4f}]"
+        if ci[0] is not None and ci[1] is not None
+        else "[--, --]"
+    )
+    p_str = f"p={float(p_perm):.3f}" if p_perm is not None else "p=--"
+    verdict = (
+        INTERACTION_NS_PHRASE
+        if (p_perm is not None and float(p_perm) >= 0.05)
+        else "statistically significant interaction detected"
+    )
+    return f"{label}: Δ={diff:+.4f} {ci_str}, {p_str} — {verdict}"
+
+
+def check_single_wrapper_consistency(
+    rows: list[dict[str, Any]],
+    *,
+    method_key: str = "method",
+    wrapper_key: str = "wrapper_id",
+) -> dict[str, Any]:
+    """Verify no method mixes rows from multiple evaluation wrappers inside one table."""
+    seen: dict[str, set[str]] = {}
+    for r in rows:
+        m = str(r.get(method_key, ""))
+        w = str(r.get(wrapper_key, ""))
+        if not m or not w:
+            continue
+        seen.setdefault(m, set()).add(w)
+    conflicts = {m: sorted(ws) for m, ws in seen.items() if len(ws) > 1}
+    if conflicts:
+        raise ValueError(f"Mixed evaluation wrappers detected inside single table: {conflicts}")
+    return {"consistent": True, "unique_wrappers_by_method": {m: sorted(ws)[0] for m, ws in seen.items()}}
+
+
+def build_multiple_comparisons_declaration(
+    *,
+    n_subjects: int,
+    n_posthoc_comparators: int,
+    anchors: list[str],
+    n_boot: int,
+    n_perm: int,
+) -> dict[str, Any]:
+    """Explicit hypothesis-family & Holm-Bonferroni multiplicity declaration."""
+    return {
+        "independent_sampling_unit": f"subject (N={int(n_subjects)})",
+        "correction_method": "Holm-Bonferroni step-down family-wise error rate (FWER) control",
+        "omnibus_test": "Friedman chi-squared test across all compared methods on complete subject pairs",
+        "posthoc_family_anchors": list(anchors),
+        "comparisons_per_anchor_family": int(n_posthoc_comparators),
+        "alpha": 0.05,
+        "bootstrap_reps": int(n_boot),
+        "permutation_reps": int(n_perm),
+        "non_inferiority_framing": EXPLORATORY_NI_LABEL,
+        "confirmatory_primary_endpoint_mesa_v42": (
+            "Single paired subject-level Wilcoxon signed-rank + 5,000-rep bootstrap 95% CI "
+            "comparing A11b_v3_sqi vs. A10c_time_of_night_b6 on MESA 4-class subject kappa_4"
+        ),
+    }
