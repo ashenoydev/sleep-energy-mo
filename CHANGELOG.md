@@ -4,6 +4,17 @@ All notable changes to **SleepEnergyMO** follow [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [3.1.0] - 2027-01-01 — 64 Hz Pipeline Reconciliation, Dual-Power 25 Hz Sweep, All-5-Fold INT16 Quant & Nested `D_min` Audit ([`RFC-v3.1`](docs/rfcs/RFC-v3.1-pipeline-reconciliation-25hz-and-allfold-quant.md))
+Full 100-subject / 5-fold / `80,189`-epoch `--stage v3_reconcile` completed (`751.98 s` bug-fixed rerun, `OUTPUT_DIR/v3_reconcile/`; **Zero MESA Touched**; `PPK2 PENDING`).
+- **Added**: `src/energy/v3_reconcile.py`, `tests/test_v31_reconcile.py` (`+6` tests, `78/78` passing), `--stage v3_reconcile` in `main.py`, explicit `static worst-case cycle estimate` latency labels + `500 ms` deadline justification in `src/energy/c_export.py`.
+- **Fixed**: `recompute_derived_ppg_context` bug (`ppg_hr_exp_z` mean/std vs `_causal_expanding_robust_z` median/IQR `max_abs=44.982`; `min_periods=2` vs `1` → verified `max_abs=0.0`, `nan_mismatch=0`).
+- **64 Hz Forensic Parity (6 root causes documented)**: Primary driver of the `v2.4` `hw_sweep` `0.31169` gap was unweighted HMM (`tw=1.0, pp=0.0`) vs. fold-tuned tempered HMM + `prior_power` (`+0.04643` κ₄ jump). Reconciled `static_tier2` **`0.33703`** vs. ckpt `0.33757` (`Δ=-0.00054` PASS); unified `A11b_v2_dwell` **`0.32405`** vs. `v2.1` `0.32389` (`Δ=+0.00016` PASS).
+- **All-Method `{64, 32, 25} Hz` Sweep & Dual Power Models (`Sleep-Recording Nights Only, 8h/night`)**: At `25 Hz`, `Static T2` κ₄=`0.33829`, `A10c B=6` `0.30594` (`20.90/11.73 mJ` saved; `fold0` flipped to `[0,1,2,4]`), `A11b_v2_dwell` **`0.32503`** (`21.78/12.22 mJ` saved; Cons `-19%`: `43.80 mJ/ep`, watch `47.5/45.9/44.5` nt, ring `15.8/15.3/14.8` nt; Lin `-54.56%` opt: `25.84 mJ/ep`, watch `80.5/76.1/72.2` nt, ring `26.9/25.4/24.1` nt).
+- **All-5-Fold Cortex-M4F `soa_int16` (`80,189` ep)**: T0 match `99.63±0.35%` (`dK=+0.00211`, `dECE=0.00153`); T2 match **`99.80±0.16%`** (`dK=-0.00074`, `dECE=0.00090`); Flash `355,754±91 B`, SRAM `31,506±67 B`.
+- **Nested Inner-Fold `D_min ∈ {20, 40, 60}` (honest negative)**: Selected `{20:1, 40:0, 60:4}`; fixed `D_min=40` (`subj κ₄=0.30170`) outperformed nested (`0.29539`, `Δ=-0.00631`).
+
+---
+
 ### Documentation & Roadmap Restructuring (`README` Paper Focus, `v3.1`–`v3.4` Hardening & MESA → `v4.1`–`v4.2`)
 - **Changed**: Refactored [`README.md`](README.md) into a crisp, reviewer-friendly research-paper landing page centered on 3 headline contributions, a unified `v2.5.0` summary table (`k4`/`k3`/`MF1`/energy/MCU), and a 4-row major-version table (`v1`–`v4`).
 - **Added**: Version 3 rollup [`docs/releases/v3.md`](docs/releases/v3.md) and 4 `PLANNED` 8-section RFCs (`RFC-v3.1`–`RFC-v3.4`) addressing Second-Round Review hardening on DREAMT (zero MESA touched).

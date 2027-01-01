@@ -1783,26 +1783,40 @@ def compute_latency_breakdown(
         t2_mean_cyc = t2_dsp_cyc + mean_splits_t2 * cyc_per_cmp + hmm_cyc
         t2_worst_cyc = t2_dsp_cyc + max_splits_t2 * cyc_per_cmp + hmm_cyc
         both_worst_cyc = t2_dsp_cyc + (max_splits_t0 + max_splits_t2) * cyc_per_cmp + hmm_cyc
+        both_worst_ms = both_worst_cyc * cyc_to_ms + wu_ms
+        t0_worst_ms = t0_worst_cyc * cyc_to_ms + wu_ms
+        t2_worst_ms = t2_worst_cyc * cyc_to_ms + wu_ms
+        epoch_ms = 30000.0
 
         results[prof.name] = {
             "clock_mhz": float(prof.clock_mhz),
+            "latency_estimate_type": "static worst-case cycle estimate",
+            "epoch_interval_ms": epoch_ms,
+            "deadline_500ms_justification": (
+                "500 ms (1.67% of 30 s epoch) supports sub-second real-time sleep-stage "
+                "visualization, BLE GATT notification streaming, and prompt MCU sleep-state re-entry."
+            ),
             "tier0_only": {
                 "mean_cycles": round(t0_mean_cyc, 1),
                 "worst_case_cycles": round(t0_worst_cyc, 1),
                 "mean_latency_ms": round(t0_mean_cyc * cyc_to_ms + wu_ms, 4),
-                "worst_case_latency_ms": round(t0_worst_cyc * cyc_to_ms + wu_ms, 4),
+                "worst_case_latency_ms": round(t0_worst_ms, 4),
+                "worst_case_pct_of_30s_epoch": round(100.0 * t0_worst_ms / epoch_ms, 4),
             },
             "tier2_active": {
                 "mean_cycles": round(t2_mean_cyc, 1),
                 "worst_case_cycles": round(t2_worst_cyc, 1),
                 "mean_latency_ms": round(t2_mean_cyc * cyc_to_ms + wu_ms, 4),
-                "worst_case_latency_ms": round(t2_worst_cyc * cyc_to_ms + wu_ms, 4),
+                "worst_case_latency_ms": round(t2_worst_ms, 4),
+                "worst_case_pct_of_30s_epoch": round(100.0 * t2_worst_ms / epoch_ms, 4),
             },
             "cascade_both_tiers_worst_case": {
                 "worst_case_cycles": round(both_worst_cyc, 1),
-                "worst_case_latency_ms": round(both_worst_cyc * cyc_to_ms + wu_ms, 4),
+                "worst_case_latency_ms": round(both_worst_ms, 4),
+                "worst_case_pct_of_30s_epoch": round(100.0 * both_worst_ms / epoch_ms, 4),
                 "budget_ms": float(prof.max_epoch_latency_ms),
-                "status": "PASS" if (both_worst_cyc * cyc_to_ms + wu_ms) <= prof.max_epoch_latency_ms else "FAIL",
+                "budget_pct_of_30s_epoch": round(100.0 * float(prof.max_epoch_latency_ms) / epoch_ms, 2),
+                "status": "PASS" if both_worst_ms <= prof.max_epoch_latency_ms else "FAIL",
             },
         }
     return results
