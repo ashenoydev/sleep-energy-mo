@@ -14,7 +14,7 @@ REMOTE_ROOT="${DGX_ROOT:-/home/adithyam25-27/SleepEnergyMO}"
 
 MODE="${1:-}"
 if [[ -z "${MODE}" ]]; then
-  echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2}" >&2
+  echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2|pull_results_v3|mirror_light_v3}" >&2
   exit 1
 fi
 
@@ -97,9 +97,33 @@ case "${MODE}" in
     done
     ;;
 
+  pull_results_v3)
+    DEST_V3="${LOCAL_DGX_RESULTS}/v3"
+    mkdir -p "${DEST_V3}"
+    echo "[dgx_sync] Pulling remote results_v3/ -> ${DEST_V3}/ (v1.5 & v2.3 results intact)"
+    rsync -avz --info=progress2 --human-readable \
+      "${REMOTE_HOST}:${REMOTE_ROOT}/results_v3/" \
+      "${DEST_V3}/"
+    ;;
+
+  mirror_light_v3)
+    SRC_V3="${LOCAL_DGX_RESULTS}/v3"
+    DEST="${LOCAL_OUTPUT_DIR}/dl_baselines_v3"
+    mkdir -p "${DEST}"
+    echo "[dgx_sync] Mirroring compact v3 artifacts ONLY (ZERO .pt checkpoints) -> ${DEST}/"
+    for fname in audit_diag_v3.json oof_preds_dgx_v3.parquet metrics_dgx_v3.json flops_dgx_v3.json; do
+      src="${SRC_V3}/${fname}"
+      if [[ ! -f "${src}" ]]; then
+        echo "ERROR: Missing ${src} — run '$0 pull_results_v3' first." >&2
+        exit 1
+      fi
+      cp -v "${src}" "${DEST}/${fname}"
+    done
+    ;;
+
   *)
     echo "Unknown mode: ${MODE}" >&2
-    echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2}" >&2
+    echo "Usage: $0 {init_remote|push_code|push_data|pull_results|mirror_light|pull_results_v2|mirror_light_v2|pull_results_v3|mirror_light_v3}" >&2
     exit 1
     ;;
 esac
